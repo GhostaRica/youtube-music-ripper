@@ -295,10 +295,25 @@ def download_song(
 
         try:
             os.makedirs(final_dir, exist_ok=True)
-            destination = os.path.join(final_dir, f"{sanitize_filename(song.title)}.mp3")
+            destination = os.path.join(final_dir, f"{build_filename(song, album_artist, album_type)}.mp3")
             shutil.move(mp3_path, destination)
         except OSError as e:
             raise SongDownloadError(song.title, f"Couldn't save file: {e.strerror or e}") from e
+
+def build_filename(song: Song, album_artist: str, album_type: AlbumType) -> str:
+    """Filename (without extension) according to the filename format setting."""
+    fmt = CONFIG.filename_format
+    parts = []
+
+    # Track numbers only make sense inside an album.
+    if fmt.startswith("track_") and album_type != AlbumType.SINGLE:
+        parts.append(f"{song.track_number:02d}")
+
+    if "artist" in fmt:
+        parts.append(", ".join(song.artists) or album_artist)
+
+    parts.append(song.title)
+    return sanitize_filename(" - ".join(part for part in parts if part))
 
 def sanitize_filename(name: str) -> str:
     return re.sub(r'[\\/*?:"<>|]', "", name)

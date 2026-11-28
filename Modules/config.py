@@ -1,9 +1,9 @@
 import json
-from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Optional
 from platformdirs import user_config_dir
 
-APP_NAME = "yt_ripa"  
+APP_NAME = "yt_ripa"
 
 CONFIG_DIR = Path(user_config_dir(APP_NAME))
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -15,45 +15,47 @@ if not CONFIG_FILE.exists():
 with CONFIG_FILE.open("r", encoding="utf-8") as f:
     JsonConfig = json.load(f)
 
-@dataclass
+# Choice settings: stored value -> label shown in the settings menu.
+FILENAME_FORMATS = {
+    "title": "Title",
+    "track_title": "01 - Title",
+    "artist_title": "Artist - Title",
+    "track_artist_title": "01 - Artist - Title",
+}
+
+
+def _save_json() -> None:
+    with CONFIG_FILE.open("w", encoding="utf-8") as f:
+        json.dump(JsonConfig, f, indent=4)
+
+
+class _Setting:
+    """A config value backed by a key in Settings.json."""
+
+    def __init__(self, key: str, default: Any, choices: Optional[dict] = None):
+        self.key = key
+        self.default = default
+        self.choices = choices
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+
+        value = JsonConfig.get(self.key, self.default)
+        if self.choices is not None and value not in self.choices:
+            return self.default  # Hand-edited or outdated value.
+        return value
+
+    def __set__(self, obj, value) -> None:
+        JsonConfig[self.key] = value
+        _save_json()
+
+
 class Config:
-    def __init__(self):
-        self._download_dir = JsonConfig.get("DOWNLOAD_DIR", str(Path.home() / "Downloads"))
-        self._group_by_artist = JsonConfig.get("GROUP_BY_ARTIST", True)
-        self._group_by_album = JsonConfig.get("GROUP_BY_ALBUM", True)
+    download_dir = _Setting("DOWNLOAD_DIR", str(Path.home() / "Downloads"))
+    group_by_artist = _Setting("GROUP_BY_ARTIST", True)
+    group_by_album = _Setting("GROUP_BY_ALBUM", True)
+    filename_format = _Setting("FILENAME_FORMAT", "title", choices=FILENAME_FORMATS)
 
-    @property
-    def download_dir(self) -> str:
-        return self._download_dir
-
-    @download_dir.setter
-    def download_dir(self, new_path: str) -> None:
-        self._download_dir = new_path
-        JsonConfig["DOWNLOAD_DIR"] = new_path
-        self._save_json()
-
-    @property
-    def group_by_artist(self) -> bool:
-        return self._group_by_artist
-
-    @group_by_artist.setter
-    def group_by_artist(self, new_value: bool) -> None:
-        self._group_by_artist = new_value
-        JsonConfig["GROUP_BY_ARTIST"] = new_value
-        self._save_json()
-
-    @property
-    def group_by_album(self) -> bool:
-        return self._group_by_album
-
-    @group_by_album.setter
-    def group_by_album(self, new_value: bool) -> None:
-        self._group_by_album = new_value
-        JsonConfig["GROUP_BY_ALBUM"] = new_value
-        self._save_json()
-
-    def _save_json(self) -> None:
-        with CONFIG_FILE.open("w", encoding="utf-8") as f:
-            json.dump(JsonConfig, f, indent=4)
 
 CONFIG = Config()
