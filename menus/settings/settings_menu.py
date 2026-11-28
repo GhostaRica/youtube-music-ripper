@@ -17,6 +17,7 @@ def settings_menu(stdscr):
             MenuItem("group_album", "Group by Album Folder", CONFIG.group_by_album, action=toggle_group_album),
             MenuItem("filename_format", "Filename Format", FILENAME_FORMATS[CONFIG.filename_format], action=choose_filename_format),
             MenuItem("existing_files", "If File Already Exists", EXISTING_FILE_ACTIONS[CONFIG.existing_files], action=choose_existing_files),
+            MenuItem("save_cover", "Save cover.jpg in Album Folder", CONFIG.save_cover_file, action=toggle_save_cover),
             MenuItem("back", "Return to Main Menu")
         ]
 
@@ -58,6 +59,9 @@ def toggle_group_artist(stdscr):
 
 def toggle_group_album(stdscr):
     CONFIG.group_by_album = not CONFIG.group_by_album
+
+def toggle_save_cover(stdscr):
+    CONFIG.save_cover_file = not CONFIG.save_cover_file
 
 def choose_filename_format(stdscr):
     choice = choose_option(stdscr, "🏷️ Filename Format", FILENAME_FORMATS, CONFIG.filename_format)

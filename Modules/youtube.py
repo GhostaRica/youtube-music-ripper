@@ -247,6 +247,7 @@ def download_song(
     destination = os.path.join(final_dir, f"{build_filename(song, album_artist, album_type)}.mp3")
 
     if os.path.exists(destination) and CONFIG.existing_files == "skip":
+        _save_cover_file(final_dir, album_type, album_cover_path)
         return "skipped"  # Checked before downloading so nothing is wasted.
 
     with TemporaryDirectory() as temp_dir:
@@ -309,7 +310,26 @@ def download_song(
         except OSError as e:
             raise SongDownloadError(song.title, f"Couldn't save file: {e.strerror or e}") from e
 
+    _save_cover_file(final_dir, album_type, album_cover_path)
     return "downloaded"
+
+def _save_cover_file(album_dir: str, album_type: AlbumType, cover_path: Optional[str]) -> None:
+    """Saves cover.jpg next to the songs (used by Jellyfin, Plex, Navidrome, ...)."""
+    if not (CONFIG.save_cover_file and cover_path):
+        return
+
+    # Only inside a dedicated album folder; otherwise albums would share one cover.jpg.
+    if not CONFIG.group_by_album or album_type == AlbumType.SINGLE:
+        return
+
+    target = os.path.join(album_dir, "cover.jpg")
+    if os.path.exists(target):
+        return
+
+    try:
+        shutil.copyfile(cover_path, target)
+    except OSError:
+        pass  # A missing cover.jpg isn't worth failing the song over.
 
 def get_destination_dir(album_name: str, album_artist: str, album_type: AlbumType) -> str:
     final_dir = CONFIG.download_dir
