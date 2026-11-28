@@ -64,6 +64,7 @@ class Config:
     filename_format = _Setting("FILENAME_FORMAT", "title", choices=FILENAME_FORMATS)
     existing_files = _Setting("EXISTING_FILES", "skip", choices=EXISTING_FILE_ACTIONS)
     save_cover_file = _Setting("SAVE_COVER_FILE", False)
+    use_various_artists = _Setting("USE_VARIOUS_ARTISTS", True)
 
 
 CONFIG = Config()

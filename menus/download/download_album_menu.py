@@ -3,6 +3,8 @@ from functools import partial
 from urllib.parse import urlparse, parse_qs
 
 from Modules import youtube, image_utils
+from Modules.config import CONFIG
+from classes.music import AlbumType
 from menus.utils.helper import UiHelper
 from classes.music.album import Album
 from classes.exceptions import (
@@ -220,8 +222,12 @@ def start_download(stdscr, album: Album):
     except Exception:
         downloaded_cover = None  # Download the songs without cover art rather than not at all.
 
+    album_artist = album.artist
+    if CONFIG.use_various_artists and album.type != AlbumType.SINGLE and album.is_compilation:
+        album_artist = "Various Artists"
+
     jobs = [
-        (song.title, partial(youtube.download_song, song, album.name, album.artist, album.type, downloaded_cover))
+        (song.title, partial(youtube.download_song, song, album.name, album_artist, album.type, downloaded_cover))
         for song in songs
     ]
     run_downloads(stdscr, jobs)

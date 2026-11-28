@@ -29,6 +29,14 @@ class Album:
         return len([song for song in self.songs if song.selected])
 
     @property
+    def is_compilation(self) -> bool:
+        """True when no single artist appears on every selected song (e.g. a soundtrack or mix)."""
+        artist_sets = [set(song.artists) for song in self.get_selected_songs() if song.artists]
+        if len(artist_sets) < 2:
+            return False
+        return not set.intersection(*artist_sets)
+
+    @property
     def type(self) -> AlbumType:
         if self.get_selected_songs_count() == 1:
             return AlbumType.SINGLE
