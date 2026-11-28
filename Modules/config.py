@@ -66,5 +66,10 @@ class Config:
     save_cover_file = _Setting("SAVE_COVER_FILE", False)
     use_various_artists = _Setting("USE_VARIOUS_ARTISTS", True)
 
+    def reset(self) -> None:
+        """Restores every setting to its default."""
+        JsonConfig.clear()
+        _save_json()
+
 
 CONFIG = Config()

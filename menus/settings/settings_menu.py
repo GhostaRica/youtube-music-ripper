@@ -19,6 +19,7 @@ def settings_menu(stdscr):
             MenuItem("existing_files", "If File Already Exists", EXISTING_FILE_ACTIONS[CONFIG.existing_files], action=choose_existing_files),
             MenuItem("save_cover", "Save cover.jpg in Album Folder", CONFIG.save_cover_file, action=toggle_save_cover),
             MenuItem("various_artists", "Use \"Various Artists\" for Compilations", CONFIG.use_various_artists, action=toggle_various_artists),
+            MenuItem("reset", "Reset to Defaults", action=reset_settings),
             MenuItem("back", "Return to Main Menu")
         ]
 
@@ -54,6 +55,16 @@ def edit_download_dir(stdscr):
 
     if result not in ("__ESC__", ""):
         CONFIG.download_dir = result
+
+def reset_settings(stdscr):
+    key = UiHelper(stdscr).render_message(
+        "⚙️ Reset to Defaults",
+        ["This resets every setting, including the download directory."],
+        footer="Press Y to reset, any other key to cancel.",
+    )
+
+    if key in (ord("y"), ord("Y")):
+        CONFIG.reset()
 
 def toggle_group_artist(stdscr):
     CONFIG.group_by_artist = not CONFIG.group_by_artist
