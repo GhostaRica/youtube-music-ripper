@@ -70,7 +70,7 @@ def playlist_menu(stdscr, album: Album):
         stdscr.clear()
         height, width = stdscr.getmaxyx()
 
-        header = "Select songs to download (SPACE to toggle, E to edit, ENTER to confirm):"
+        header = "Select songs to download (SPACE to toggle, A to toggle all, E to edit, ENTER to confirm):"
         stdscr.addstr(0, 0, header[:width - 1], curses.A_BOLD)
 
         max_visible = height - 3
@@ -99,6 +99,11 @@ def playlist_menu(stdscr, album: Album):
             break
         elif key == ord(' '):
             album.songs[current].selected = not album.songs[current].selected
+        elif key in (ord('a'), ord('A')):
+            # Turn everything off if anything is selected, otherwise turn everything back on.
+            new_state = not any(song.selected for song in album.songs)
+            for song in album.songs:
+                song.selected = new_state
         elif key == ord('e'):
             song_menu(stdscr, album.songs[current])
 
