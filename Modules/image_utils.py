@@ -1,40 +1,26 @@
-import os
+import io
 import tempfile
 import requests
 from PIL import Image
 
 def download_thumbnail(thumbnail_url: str) -> str:
-    response = requests.get(thumbnail_url, stream=True)
+    """Downloads a thumbnail, crops it to a square and saves it as a JPEG. Returns the file path."""
+    response = requests.get(thumbnail_url, timeout=15)
     if not response.ok:
         raise Exception(f"Failed to download thumbnail: {response.status_code}")
 
-    suffix = os.path.splitext(thumbnail_url)[-1] or ".jpg"
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
-        for chunk in response.iter_content(1024):
-            tmp_file.write(chunk)
-        tmp_path = tmp_file.name
+    # Decode from memory: the URL's extension (often with a ?query) says nothing reliable
+    # about the format, and YouTube serves jpg, webp and png.
+    with Image.open(io.BytesIO(response.content)) as img:
+        square = crop_to_square(img).convert("RGB")
 
-    crop_thumbnail_to_square(tmp_path)
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp_file:
+        square.save(tmp_file, format="JPEG", quality=95)
+        return tmp_file.name
 
-    if suffix == ".webp":
-        tmp_path = convert_webp_to_jpeg(tmp_path)
-
-    return tmp_path
-
-def crop_thumbnail_to_square(path: str):
-    img = Image.open(path)
+def crop_to_square(img: Image.Image) -> Image.Image:
     width, height = img.size
     min_dim = min(width, height)
     left = (width - min_dim) // 2
     top = (height - min_dim) // 2
-    right = (width + min_dim) // 2
-    bottom = (height + min_dim) // 2
-    img_cropped = img.crop((left, top, right, bottom))
-    img_cropped.save(path)
-
-def convert_webp_to_jpeg(image_path: str) -> str:
-    with Image.open(image_path) as img:
-        rgb_image = img.convert("RGB")
-        jpeg_path = image_path.rsplit('.', 1)[0] + ".jpg"
-        rgb_image.save(jpeg_path, format="JPEG")
-    return jpeg_path
+    return img.crop((left, top, left + min_dim, top + min_dim))
