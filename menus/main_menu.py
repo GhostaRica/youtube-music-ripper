@@ -11,7 +11,7 @@ from menus.download.donwload_playlist_menu import download_playlist_menu
 
 def main_menu(stdscr):
     helper = UiHelper(stdscr)
-    title = "🎼 Youtube Music Downloader"
+    title = "🎼 Ripa"
     subtitle = "Use ↑↓ to navigate, Enter to select\n"
     
     menu_items = [
