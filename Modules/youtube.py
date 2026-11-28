@@ -257,7 +257,8 @@ def download_song(
             "postprocessors": [{
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
-                "preferredquality": "256",
+                # Highest MP3 bitrate; the source is already YouTube's best audio stream.
+                "preferredquality": "320",
             }],
             "noplaylist": True,
         }
