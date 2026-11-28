@@ -8,6 +8,7 @@ from typing import Callable, Optional
 
 from yt_dlp import YoutubeDL, DownloadError
 from yt_dlp.cookies import extract_cookies_from_browser
+from yt_dlp.utils import download_range_func
 from mutagen.id3 import ID3, APIC
 from mutagen.easyid3 import EasyID3
 
@@ -307,6 +308,11 @@ def download_song(
             }],
             "noplaylist": True,
         }
+
+        if song.is_trimmed:
+            # Only download the chosen part. None as the end means "until the end".
+            end = song.end_time if song.end_time is not None else float("inf")
+            opts["download_ranges"] = download_range_func(None, [(song.start_time or 0, end)])
 
         with YoutubeDL(opts) as ydl:
             try:

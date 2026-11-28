@@ -1,7 +1,7 @@
 import requests
 from packaging.version import Version, InvalidVersion
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 GITHUB_USER = "GhostaRica"
 REPO_NAME = "youtube-music-ripper"

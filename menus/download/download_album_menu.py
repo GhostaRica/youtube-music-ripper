@@ -122,17 +122,154 @@ def _cover_state(covers: CoverCache, song: Song, album: Album):
     fallback = f"https://i.ytimg.com/vi/{song.video_id}/hqdefault.jpg" if song.video_id else None
     return covers.get([song.thumbnail_url, fallback, album.cover_url])
 
+# (key, label) of the fields that can be edited in the preview panel.
+EDIT_FIELDS = [
+    ("title", "Title"),
+    ("artist", "Artist"),
+    ("album", "Album"),
+    ("track", "Track"),
+    ("year", "Year"),
+    ("start", "Start"),
+    ("end", "End"),
+]
+
+def parse_time(text: str) -> int:
+    """'90', '1:30' or '1:01:30' -> seconds."""
+    parts = text.strip().split(":")
+    if not 1 <= len(parts) <= 3 or not all(part.strip().isdigit() for part in parts):
+        raise ValueError("Use seconds or m:ss, e.g. 95 or 1:35")
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + int(part)
+    return seconds
+
+def _field_value(song: Song, album: Album, key: str) -> str:
+    if key == "title":
+        return song.title
+    if key == "artist":
+        return ", ".join(song.artists)
+    if key == "album":
+        return album.name
+    if key == "track":
+        return str(song.track_number)
+    if key == "year":
+        return str(song.year) if song.year else ""
+    if key == "start":
+        return format_duration(song.start_time) if song.start_time is not None else "0:00"
+    if key == "end":
+        return format_duration(song.end_time if song.end_time is not None else song.duration)
+    return ""
+
+def _apply_field(song: Song, album: Album, key: str, text: str) -> Optional[str]:
+    """Validates and stores an edited value. Returns an error message, or None on success."""
+    text = text.strip()
+
+    if key == "title":
+        if not text:
+            return "Title can't be empty"
+        song.title = text
+    elif key == "artist":
+        artists = [a.strip() for a in text.split(",") if a.strip()]
+        if not artists:
+            return "Enter at least one artist (comma separated)"
+        song.artists = artists
+    elif key == "album":
+        if not text:
+            return "Album can't be empty"
+        album.name = text
+    elif key == "track":
+        if not text.isdigit() or int(text) < 1:
+            return "Track must be a number of 1 or more"
+        song.track_number = int(text)
+    elif key == "year":
+        if text and not (text.isdigit() and len(text) == 4):
+            return "Year must be 4 digits (or empty)"
+        song.year = int(text) if text else None
+    elif key in ("start", "end"):
+        try:
+            seconds = parse_time(text) if text else None
+        except ValueError as e:
+            return str(e)
+
+        start = seconds if key == "start" else song.start_time
+        end = seconds if key == "end" else song.end_time
+        if song.duration is not None and seconds is not None and seconds > song.duration:
+            return f"The song is only {format_duration(song.duration)} long"
+        if (start or 0) >= (end if end is not None else song.duration or float("inf")):
+            return "End must be after start"
+
+        # Store "no trim" as None so untouched songs aren't cut at all.
+        if key == "start":
+            song.start_time = seconds or None
+        else:
+            song.end_time = None if seconds is None or seconds == song.duration else seconds
+
+    return None
+
+def _edit_inline(stdscr, y: int, x: int, width: int, label: str, value: str) -> Optional[str]:
+    """One-line text editor drawn in place. Returns the text, or None on ESC."""
+    buffer = list(value)
+    cursor = len(buffer)
+    field_x = x + len(label)
+    field_width = max(1, width - len(label) - 1)
+    curses.curs_set(1)
+
+    try:
+        while True:
+            # Scroll horizontally so the cursor stays visible.
+            offset = max(0, cursor - field_width + 1)
+            visible = "".join(buffer)[offset:offset + field_width]
+            _put(stdscr, y, x, label, curses.A_BOLD)
+            _put(stdscr, y, field_x, visible.ljust(field_width), curses.A_UNDERLINE)
+            stdscr.move(y, field_x + cursor - offset)
+            stdscr.refresh()
+
+            key = stdscr.get_wch()
+            if key == -1 or key == curses.KEY_RESIZE:
+                continue
+            if key in ("\x1b",):
+                return None
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                return "".join(buffer)
+            if key in (curses.KEY_BACKSPACE, "\x7f", "\x08"):
+                if cursor > 0:
+                    cursor -= 1
+                    del buffer[cursor]
+            elif key == curses.KEY_DC:
+                if cursor < len(buffer):
+                    del buffer[cursor]
+            elif key == curses.KEY_LEFT:
+                cursor = max(0, cursor - 1)
+            elif key == curses.KEY_RIGHT:
+                cursor = min(len(buffer), cursor + 1)
+            elif key == curses.KEY_HOME:
+                cursor = 0
+            elif key == curses.KEY_END:
+                cursor = len(buffer)
+            elif isinstance(key, str) and key.isprintable():
+                buffer.insert(cursor, key)
+                cursor += 1
+    except curses.error:
+        return None
+    finally:
+        curses.curs_set(0)
+
 def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, cover_state,
-                  renderer: CoverRenderer, graphics: GraphicsRenderer) -> Optional[tuple[int, int, int, int]]:
+                  renderer: CoverRenderer, graphics: GraphicsRenderer,
+                  edit_field: Optional[int], message: Optional[tuple[str, bool]]):
     """
-    Draws the preview panel. Returns the (y, x, cols, rows) rectangle where the
-    cover should be shown with terminal graphics, or None if it was drawn here.
+    Draws the preview panel; in edit mode (edit_field is not None) the fields are editable.
+
+    Returns (graphics_rect, field_rows): the (y, x, cols, rows) rectangle where the
+    cover should be shown with terminal graphics (None if it was drawn here), and
+    the screen row of each edit field.
     """
     height, _ = stdscr.getmaxyx()
-    art_height = max(4, min(16, height - 14, panel_width // 2))
+    art_height = max(4, min(16, height - 15, panel_width // 2))
     art_width = art_height * 2
     y = 2
     graphics_rect = None
+    field_rows = {}
 
     if isinstance(cover_state, Image.Image):
         if graphics.available:
@@ -141,37 +278,59 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
             renderer.draw(stdscr, y, x, cover_state, art_width, art_height)
         y += art_height
     else:
-        message = "Loading cover..." if cover_state == LOADING else "No cover available"
-        _put(stdscr, y + art_height // 2, x + max(0, (art_width - len(message)) // 2), message, curses.A_DIM)
+        message_text = "Loading cover..." if cover_state == LOADING else "No cover available"
+        _put(stdscr, y + art_height // 2, x + max(0, (art_width - len(message_text)) // 2), message_text, curses.A_DIM)
         y += art_height
 
     y += 1
-    for line in textwrap.wrap(song.title or "Unknown title", panel_width)[:2]:
-        _put(stdscr, y, x, line, curses.A_BOLD, panel_width)
-        y += 1
+    length = format_duration(song.length)
+    if song.is_trimmed:
+        length += f" (cut from {format_duration(song.duration)})"
 
-    details = [
-        ("Artist", ", ".join(song.artists) or (album.artist if song.available else "") or "Unknown"),
-        ("Album", album.name or "-"),
-        ("Track", f"{song.track_number} of {album.get_songs_count()}"),
-        ("Length", format_duration(song.duration)),
-        ("Year", str(song.year) if song.year else "-"),
-    ]
-    for label, value in details:
-        _put(stdscr, y, x, f"{label + ':':<8}{value}", 0, panel_width)
-        y += 1
-
-    y += 1
-    if not song.available:
-        for line in textwrap.wrap(f"✗ Can't download: {song.unavailable_reason}", panel_width)[:2]:
-            _put(stdscr, y, x, line, UiHelper.gray_attr(), panel_width)
+    if edit_field is not None:
+        for index, (key, label) in enumerate(EDIT_FIELDS):
+            attr = curses.A_REVERSE if index == edit_field else 0
+            _put(stdscr, y, x, f"{label + ':':<8}{_field_value(song, album, key)}", attr, panel_width)
+            field_rows[index] = y
             y += 1
-    elif song.selected:
-        _put(stdscr, y, x, "✓ Will be downloaded", curses.color_pair(1), panel_width)
+        _put(stdscr, y, x, f"{'Length:':<8}{length}", curses.A_DIM, panel_width)
+        y += 2
+        hint = "ENTER change  ↑↓ field  ← back"
+        _put(stdscr, y, x, hint, curses.A_DIM, panel_width)
     else:
-        _put(stdscr, y, x, "Not selected", curses.A_DIM, panel_width)
+        for line in textwrap.wrap(song.title or "Unknown title", panel_width)[:2]:
+            _put(stdscr, y, x, line, curses.A_BOLD, panel_width)
+            y += 1
 
-    return graphics_rect
+        details = [
+            ("Artist", ", ".join(song.artists) or (album.artist if song.available else "") or "Unknown"),
+            ("Album", album.name or "-"),
+            ("Track", f"{song.track_number} of {album.get_songs_count()}"),
+            ("Length", length),
+            ("Year", str(song.year) if song.year else "-"),
+        ]
+        for label, value in details:
+            _put(stdscr, y, x, f"{label + ':':<8}{value}", 0, panel_width)
+            y += 1
+
+        y += 1
+        if not song.available:
+            for line in textwrap.wrap(f"✗ Can't download: {song.unavailable_reason}", panel_width)[:2]:
+                _put(stdscr, y, x, line, UiHelper.gray_attr(), panel_width)
+                y += 1
+        elif song.selected:
+            _put(stdscr, y, x, "✓ Will be downloaded   → edit", curses.color_pair(1), panel_width)
+        else:
+            _put(stdscr, y, x, "Not selected   → edit", curses.A_DIM, panel_width)
+
+    if message:
+        text, is_error = message
+        y += 1
+        for line in textwrap.wrap(("✗ " if is_error else "✓ ") + text, panel_width)[:2]:
+            _put(stdscr, y, x, line, UiHelper.gray_attr() if is_error else curses.color_pair(1), panel_width)
+            y += 1
+
+    return graphics_rect, field_rows
 
 def playlist_menu(stdscr, album: Album):
     curses.curs_set(0)
@@ -180,10 +339,14 @@ def playlist_menu(stdscr, album: Album):
     renderer = CoverRenderer()
     graphics = GraphicsRenderer()
 
+    edit_field: Optional[int] = None          # Index into EDIT_FIELDS while editing, else None
+    message: Optional[tuple[str, bool]] = None  # (text, is_error) shown in the panel
+
     # Poll so a cover that finishes downloading shows up without a key press.
     stdscr.timeout(150)
     redraw = True
     drawn_cover = None
+    field_rows = {}
 
     try:
         while True:
@@ -195,9 +358,16 @@ def playlist_menu(stdscr, album: Album):
                 height, width = stdscr.getmaxyx()
                 show_preview = width >= PREVIEW_MIN_WIDTH
                 panel_width = min(40, width // 2 - 2) if show_preview else 0
-                list_width = width - panel_width - 3 if show_preview else width
+                # list | gap, separator, gap | panel, plus the last column curses can't write to
+                list_width = width - panel_width - 4 if show_preview else width
+                if not show_preview:
+                    edit_field = None  # Terminal got too narrow for the panel.
 
-                header = "Select songs to download (SPACE to toggle, A to toggle all, E to edit, ENTER to confirm):"
+                if edit_field is not None:
+                    header = "Editing song details (↑↓ choose field, ENTER to change, ← back to the list):"
+                else:
+                    edit_hint = ", → to edit" if show_preview else ""
+                    header = f"Select songs to download (SPACE to toggle, A to toggle all{edit_hint}, ENTER to confirm):"
                 _put(stdscr, 0, 0, header, curses.A_BOLD)
 
                 unavailable_count = sum(1 for s in album.songs if not s.available)
@@ -215,14 +385,16 @@ def playlist_menu(stdscr, album: Album):
 
                     if row_song.available:
                         marker = "[X]" if row_song.selected else "[ ]"
-                        title_str = f"{marker} {row_song.title} ({format_duration(row_song.duration)})"
+                        cut = "✂ " if row_song.is_trimmed else ""
+                        title_str = f"{marker} {row_song.title} ({cut}{format_duration(row_song.length)})"
                         attr = curses.A_NORMAL
                     else:
                         title_str = f"[-] {row_song.title} — {row_song.unavailable_reason}"
                         attr = UiHelper.gray_attr()
 
                     if idx == current:
-                        attr |= curses.A_REVERSE
+                        # While editing, the list keeps a softer highlight so focus is clearly in the panel.
+                        attr |= curses.A_BOLD if edit_field is not None else curses.A_REVERSE
 
                     _put(stdscr, y, 2, title_str, attr, list_width - 4)
 
@@ -231,7 +403,9 @@ def playlist_menu(stdscr, album: Album):
                     separator_x = list_width + 1
                     for y in range(2, height - 1):
                         _put(stdscr, y, separator_x, "│", curses.A_DIM)
-                    graphics_rect = _draw_preview(stdscr, separator_x + 2, panel_width, song, album, cover, renderer, graphics)
+                    graphics_rect, field_rows = _draw_preview(
+                        stdscr, separator_x + 2, panel_width, song, album, cover,
+                        renderer, graphics, edit_field, message)
 
                 if graphics_rect is None:
                     graphics.hide()  # Before refresh, so curses can draw text where the image was.
@@ -251,30 +425,56 @@ def playlist_menu(stdscr, album: Album):
                 continue
 
             redraw = True
+            message = None
 
             if key == curses.KEY_RESIZE:
                 graphics.hide()
                 graphics.invalidate()
-            elif key == curses.KEY_UP and current > 0:
-                current -= 1
-            elif key == curses.KEY_DOWN and current < album.get_songs_count() - 1:
-                current += 1
-            elif key in (curses.KEY_ENTER, 10, 13):
-                break
-            elif key == ord(' '):
-                if song.available:
-                    song.selected = not song.selected
-            elif key in (ord('a'), ord('A')):
-                # Turn everything off if anything is selected, otherwise turn everything back on.
-                available = [s for s in album.songs if s.available]
-                new_state = not any(s.selected for s in available)
-                for s in available:
-                    s.selected = new_state
-            elif key == ord('e'):
-                graphics.hide()  # Otherwise the image would sit on top of the edit screen.
-                stdscr.timeout(-1)
-                song_menu(stdscr, song)
-                stdscr.timeout(150)
+
+            elif edit_field is not None:
+                # --- Editing the hovered song in the preview panel ---
+                if key in (curses.KEY_LEFT, 27):
+                    edit_field = None
+                elif key == curses.KEY_UP:
+                    edit_field = max(0, edit_field - 1)
+                elif key == curses.KEY_DOWN:
+                    edit_field = min(len(EDIT_FIELDS) - 1, edit_field + 1)
+                elif key in (curses.KEY_ENTER, 10, 13) and edit_field in field_rows:
+                    field_key, label = EDIT_FIELDS[edit_field]
+                    stdscr.timeout(-1)
+                    text = _edit_inline(stdscr, field_rows[edit_field], separator_x + 2, panel_width,
+                                        f"{label + ':':<8}", _field_value(song, album, field_key))
+                    stdscr.timeout(150)
+
+                    if text is not None:
+                        error = _apply_field(song, album, field_key, text)
+                        if error:
+                            message = (error, True)
+                        elif field_key == "album":
+                            message = ("Album name changed for all songs", False)
+
+            else:
+                # --- Selecting songs in the list ---
+                if key == curses.KEY_UP and current > 0:
+                    current -= 1
+                elif key == curses.KEY_DOWN and current < album.get_songs_count() - 1:
+                    current += 1
+                elif key == curses.KEY_RIGHT and show_preview:
+                    if song.available:
+                        edit_field = 0
+                    else:
+                        message = ("This song can't be downloaded, so it can't be edited", True)
+                elif key in (curses.KEY_ENTER, 10, 13):
+                    break
+                elif key == ord(' '):
+                    if song.available:
+                        song.selected = not song.selected
+                elif key in (ord('a'), ord('A')):
+                    # Turn everything off if anything is selected, otherwise turn everything back on.
+                    available = [s for s in album.songs if s.available]
+                    new_state = not any(s.selected for s in available)
+                    for s in available:
+                        s.selected = new_state
     finally:
         stdscr.timeout(-1)
         renderer.restore(stdscr)
@@ -282,55 +482,6 @@ def playlist_menu(stdscr, album: Album):
         covers.close()
 
     return [song for song in album.songs if song.selected]
-
-def song_menu(stdscr, song):
-    helper = UiHelper(stdscr)
-    curses.curs_set(1)
-    current = 0
-    fields = ["start", "end"]
-    field_prompts = {
-        "start": "Start time (seconds)",
-        "end": "End time (seconds)",
-    }
-
-    while True:
-        stdscr.clear()
-        height, width = stdscr.getmaxyx()
-
-        helper.render_title(f"{song['title']}")
-        stdscr.addstr(2, 0, f"Duration: {format_duration(int(song['duration']))}")
-
-        for idx, field in enumerate(fields):
-            label = field_prompts[field]
-            value = song.get(field, "")
-            line = f"{label}: {value}"
-            attr = curses.A_REVERSE if idx == current else curses.A_NORMAL
-            stdscr.addstr(3 + idx, 2, line[:width - 4], attr)
-
-        stdscr.addstr(1, 0, "Use ↑↓ to select a field, ENTER to edit, Q to return", curses.A_DIM)
-        stdscr.refresh()
-
-        key = stdscr.getch()
-
-        if key in (curses.KEY_UP, ord('k')) and current > 0:
-            current -= 1
-        elif key in (curses.KEY_DOWN, ord('j')) and current < len(fields) - 1:
-            current += 1
-        elif key in (10, 13):
-            field = fields[current]
-            curses.echo()
-            stdscr.addstr(5 + len(fields), 2, f"New value for {field_prompts[field]}: ")
-            stdscr.clrtoeol()
-            stdscr.refresh()
-            try:
-                value = stdscr.getstr().decode().strip()
-                if value:
-                    song[field] = int(value)
-            except ValueError:
-                pass
-            curses.noecho()
-        elif key in (ord('q'), ord('Q')):
-            break
 
 def start_download(stdscr, album: Album):
     helper = UiHelper(stdscr)
