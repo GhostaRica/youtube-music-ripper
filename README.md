@@ -76,6 +76,18 @@ The downloaded file(s) will be saved in the downloads folder located in the same
 * Convert the format (e.g. to MP3)
 * Add metadata like title, artist, or thumbnail
 
+# 🍪 Cookies from Browser
+
+Under **Settings → YouTube Login** you can let the downloader use your browser's YouTube login. This can unblock songs that otherwise fail, such as age-restricted or members-only songs and YouTube's "confirm you're not a bot" check. With YouTube Music Premium it can also get the higher quality audio stream.
+
+> [!IMPORTANT]
+> **[Deno](https://deno.com) must be installed** for this to work. YouTube requires signed-in requests to solve a JavaScript challenge, and Deno is used to run it. The setting checks for Deno when you turn it on.
+
+* Install Deno: see [deno.com](https://docs.deno.com/runtime/getting_started/installation/) (for example `winget install DenoLand.Deno` on Windows, or your package manager on Linux).
+* Sign in to YouTube in the browser you choose.
+* **Firefox is recommended.** Chrome and Edge on Windows encrypt their cookies in a way that often can't be read.
+* On Windows, close the browser before downloading if reading cookies fails, because the cookie database may be locked.
+
 # Deactivation
 
 When you’re done, you can deactivate the virtual environment:

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from typing import Callable, Optional
 
 from yt_dlp import YoutubeDL, DownloadError
+from yt_dlp.cookies import extract_cookies_from_browser
 from mutagen.id3 import ID3, APIC
 from mutagen.easyid3 import EasyID3
 
@@ -45,15 +46,46 @@ class _SilentLogger:
     def info(self, msg): pass
     def warning(self, msg): pass
     def error(self, msg): pass
+    def progress_bar(self): return None  # Used while reading browser cookies.
 
 
 def _base_opts() -> dict:
-    return {
+    opts = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "logger": _SilentLogger(),
     }
+
+    if CONFIG.cookies_browser != "none":
+        # Signed-in requests need YouTube's JS challenge solved, which needs Deno + yt-dlp-ejs.
+        opts["cookiesfrombrowser"] = (CONFIG.cookies_browser,)
+
+    return opts
+
+
+def check_cookie_setup(browser: str) -> tuple[Optional[str], Optional[str]]:
+    """
+    Checks that cookies from `browser` can be used.
+
+    Returns (error, warning). An error means the setting won't work at all;
+    a warning means it works but probably won't help.
+    """
+    if shutil.which("deno") is None:
+        return ("Deno is not installed (or not on your PATH). It's required for "
+                "downloading with browser cookies. Install it from https://deno.com "
+                "and try again.", None)
+
+    try:
+        jar = extract_cookies_from_browser(browser, logger=_SilentLogger())
+    except Exception as e:
+        return (f"Couldn't read cookies from {browser}: {e}", None)
+
+    if not any(cookie.domain.endswith("youtube.com") for cookie in jar):
+        return (None, f"No YouTube cookies found in {browser}. Sign in to YouTube "
+                      "in that browser first, otherwise this won't make a difference.")
+
+    return (None, None)
 
 
 # (substring in the yt-dlp error, short reason shown to the user). First match wins.
@@ -66,6 +98,7 @@ _ERROR_REASONS = [
     ("in your country", "Blocked in your country"),
     ("copyright", "Blocked for copyright"),
     ("premieres in", "Not released yet"),
+    ("cookies database", "Couldn't read browser cookies (see Settings > YouTube Login)"),
     ("requested format is not available", "No downloadable audio"),
     ("403", "Forbidden by YouTube (HTTP 403)"),
     ("429", "Rate limited by YouTube (HTTP 429)"),
@@ -84,6 +117,10 @@ def describe_error(error: Exception) -> str:
     for needle, reason in _ERROR_REASONS:
         if needle in lower:
             return reason
+
+    if "no video formats found" in lower and CONFIG.cookies_browser != "none":
+        # Usually the JS challenge failed for a signed-in request.
+        return "No formats found (is Deno installed and up to date?)"
 
     # Strip "ERROR: [youtube] <id>: " prefix and keep the first line.
     msg = re.sub(r"^ERROR:\s*", "", msg)

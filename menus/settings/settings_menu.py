@@ -2,7 +2,8 @@ from typing import Optional
 
 from menus.menu_item import MenuItem
 from menus.utils.helper import UiHelper
-from Modules.config import CONFIG, FILENAME_FORMATS, EXISTING_FILE_ACTIONS
+from Modules import youtube
+from Modules.config import CONFIG, FILENAME_FORMATS, EXISTING_FILE_ACTIONS, COOKIE_BROWSERS
 
 def settings_menu(stdscr):
     helper = UiHelper(stdscr)
@@ -12,15 +13,29 @@ def settings_menu(stdscr):
     while True:
         # Rebuilt every loop so the displayed values are always current.
         menu_items = [
+            MenuItem.header("📁 Folders"),
             MenuItem("download_dir", "Download Directory", CONFIG.download_dir, action=edit_download_dir),
             MenuItem("group_artist", "Group by Artist Folder", CONFIG.group_by_artist, action=toggle_group_artist),
             MenuItem("group_album", "Group by Album Folder", CONFIG.group_by_album, action=toggle_group_album),
-            MenuItem("filename_format", "Filename Format", FILENAME_FORMATS[CONFIG.filename_format], action=choose_filename_format),
-            MenuItem("existing_files", "If File Already Exists", EXISTING_FILE_ACTIONS[CONFIG.existing_files], action=choose_existing_files),
-            MenuItem("save_cover", "Save cover.jpg in Album Folder", CONFIG.save_cover_file, action=toggle_save_cover),
-            MenuItem("various_artists", "Use \"Various Artists\" for Compilations", CONFIG.use_various_artists, action=toggle_various_artists),
+            MenuItem("various_artists", "Use \"Various Artists\" for Compilations", CONFIG.use_various_artists, action=toggle_various_artists,
+                     description="When no artist is on every song of an album, file it under \"Various Artists\"."),
+
+            MenuItem.header("🎵 Files"),
+            MenuItem("filename_format", "Filename Format", FILENAME_FORMATS[CONFIG.filename_format], action=choose_filename_format,
+                     description="Track numbers are left out for singles."),
+            MenuItem("existing_files", "If File Already Exists", EXISTING_FILE_ACTIONS[CONFIG.existing_files], action=choose_existing_files,
+                     description="Skip lets you re-run an album to fetch only the songs that are missing."),
+            MenuItem("save_cover", "Save cover.jpg in Album Folder", CONFIG.save_cover_file, action=toggle_save_cover,
+                     description="Used by music servers like Jellyfin, Plex and Navidrome. Only for album folders."),
+
+            MenuItem.header("🛠️ Advanced"),
+            MenuItem("cookies", "Cookies from Browser", COOKIE_BROWSERS[CONFIG.cookies_browser], action=choose_cookies_browser,
+                     description="Uses your browser's YouTube login to unblock age-restricted and members-only\n"
+                                 "songs and the bot check. NOTE: requires Deno to be installed: https://deno.com"),
+
+            MenuItem.header(""),
             MenuItem("reset", "Reset to Defaults", action=reset_settings),
-            MenuItem("back", "Return to Main Menu")
+            MenuItem("back", "Return to Main Menu"),
         ]
 
         selected = helper.render_option_menu(title, subtitle, menu_items)
@@ -55,6 +70,34 @@ def edit_download_dir(stdscr):
 
     if result not in ("__ESC__", ""):
         CONFIG.download_dir = result
+
+def choose_cookies_browser(stdscr):
+    title = "🍪 Cookies from Browser"
+    choice = choose_option(stdscr, title, COOKIE_BROWSERS, CONFIG.cookies_browser)
+    if choice is None:
+        return
+
+    if choice == "none":
+        CONFIG.cookies_browser = choice
+        return
+
+    helper = UiHelper(stdscr)
+    stdscr.clear()
+    helper.render_title(title)
+    stdscr.addstr(2, 0, f"Checking {COOKIE_BROWSERS[choice]} cookies...")
+    stdscr.refresh()
+
+    error, warning = youtube.check_cookie_setup(choice)
+
+    if error:
+        helper.render_message(title, [error, "", "The setting was not changed."])
+        return
+
+    CONFIG.cookies_browser = choice
+    lines = [f"Now using cookies from {COOKIE_BROWSERS[choice]}."]
+    if warning:
+        lines += ["", warning]
+    helper.render_message(title, lines)
 
 def reset_settings(stdscr):
     key = UiHelper(stdscr).render_message(

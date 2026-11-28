@@ -38,6 +38,7 @@ jobs:
         shell: bash
         run: |
           pyinstaller --onefile main.py -n youtube-music-ripper \
+              --collect-all yt_dlp_ejs \
               --add-binary "ffmpeg/ffmpeg.exe;." \
               --add-binary "ffmpeg/ffprobe.exe;."
 

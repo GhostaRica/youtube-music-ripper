@@ -29,6 +29,18 @@ EXISTING_FILE_ACTIONS = {
     "rename": "Keep both (rename new)",
 }
 
+COOKIE_BROWSERS = {
+    "none": "Off",
+    "firefox": "Firefox",
+    "chrome": "Chrome",
+    "chromium": "Chromium",
+    "brave": "Brave",
+    "edge": "Edge",
+    "opera": "Opera",
+    "vivaldi": "Vivaldi",
+    "safari": "Safari",
+}
+
 
 def _save_json() -> None:
     with CONFIG_FILE.open("w", encoding="utf-8") as f:
@@ -65,6 +77,7 @@ class Config:
     existing_files = _Setting("EXISTING_FILES", "skip", choices=EXISTING_FILE_ACTIONS)
     save_cover_file = _Setting("SAVE_COVER_FILE", False)
     use_various_artists = _Setting("USE_VARIOUS_ARTISTS", True)
+    cookies_browser = _Setting("COOKIES_BROWSER", "none", choices=COOKIE_BROWSERS)
 
     def reset(self) -> None:
         """Restores every setting to its default."""

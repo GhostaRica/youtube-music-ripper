@@ -44,13 +44,39 @@ class UiHelper:
     def render_subtitle(self, subtitle: str) -> None:
         self.stdscr.addstr(1, 0, subtitle + "\n")
             
+    def _safe_addstr(self, text: str, attr: int = 0) -> None:
+        """addstr that clips to the screen instead of crashing on small terminals."""
+        height, width = self.stdscr.getmaxyx()
+        y, _ = self.stdscr.getyx()
+        if y >= height - 1:
+            return
+        lines = text.split("\n")
+        clipped = "\n".join(line[:width - 1] for line in lines)
+        try:
+            self.stdscr.addstr(clipped, attr)
+        except curses.error:
+            pass
+
     def render_option_menu(self, title, subtitle, menu_items) -> MenuItem|None:
+        selectable = [idx for idx, item in enumerate(menu_items) if not item.is_header]
+        if self.selected_idx not in selectable:
+            self.selected_idx = selectable[0]
+
         while True:
             self.stdscr.clear()
             self.render_title(title)
             self.render_subtitle(subtitle)
 
+            number = 0
             for idx, item in enumerate(menu_items):
+                if item.is_header:
+                    if idx > 0:
+                        self._safe_addstr("\n")
+                    if item.label:
+                        self._safe_addstr(f"{item.label}\n", curses.color_pair(1) | curses.A_BOLD)
+                    continue
+
+                number += 1
                 display_text = item.label
 
                 if isinstance(item.value, bool):
@@ -59,23 +85,26 @@ class UiHelper:
                     display_text += f": {item.value}"
 
                 if idx == self.selected_idx:
-                    self.stdscr.attron(curses.A_REVERSE)
-                    self.stdscr.addstr(f"> {idx + 1}. {display_text}\n")
-                    self.stdscr.attroff(curses.A_REVERSE)
+                    self._safe_addstr(f"> {number}. {display_text}\n", curses.A_REVERSE)
                 else:
-                    self.stdscr.addstr(f"  {idx + 1}. {display_text}\n")
+                    self._safe_addstr(f"  {number}. {display_text}\n")
+
+            description = menu_items[self.selected_idx].description
+            if description:
+                self._safe_addstr(f"\n{description}\n", curses.A_DIM)
 
             key = self.stdscr.getch()
+            position = selectable.index(self.selected_idx)
 
             if key == curses.KEY_UP:
-                self.selected_idx = (self.selected_idx - 1) % len(menu_items)
+                self.selected_idx = selectable[(position - 1) % len(selectable)]
             elif key == curses.KEY_DOWN:
-                self.selected_idx = (self.selected_idx + 1) % len(menu_items)
+                self.selected_idx = selectable[(position + 1) % len(selectable)]
             elif key in [10, 13]:
                 return menu_items[self.selected_idx]
             elif key == 27: #ESC
                 return None
-            
+
     def render_input_menu(self, title: str, prompt: str, value="") -> str:
         """
         Edits a string input in curses and returns the updated value.
