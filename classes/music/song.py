@@ -11,6 +11,7 @@ class Song:
     year: Optional[int] = None
     genres: List[str] = field(default_factory=list)
     track_number: int = 1
+    thumbnail_url: Optional[str] = None
     selected: bool = True
     unavailable_reason: Optional[str] = None
 

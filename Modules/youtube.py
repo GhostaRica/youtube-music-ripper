@@ -138,6 +138,12 @@ def _fill_song(song: Song, info: dict) -> None:
     song.artists = list(dict.fromkeys(info.get("artists") or []))
     song.duration = info.get("duration") or song.duration
     song.year = info.get("release_year")
+    song.thumbnail_url = _best_thumbnail(info) or song.thumbnail_url
+
+
+def _best_thumbnail(info: dict) -> Optional[str]:
+    thumbnails = info.get("thumbnails") or []
+    return thumbnails[-1].get("url") if thumbnails else info.get("thumbnail")
 
 
 def _extract_playlist_flat(playlist_id) -> dict:
@@ -195,6 +201,8 @@ def get_youtube_playlist(
                 title=entry.get("title") or video_id,
                 duration=entry.get("duration"),
                 track_number=index,
+                # Even unavailable songs usually still have a thumbnail.
+                thumbnail_url=_best_thumbnail(entry),
             )
 
             if progress:

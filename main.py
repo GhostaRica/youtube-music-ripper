@@ -3,6 +3,7 @@ import curses
 
 from menus.main_menu import main_menu
 from Modules.updater import cleanup_old_executable
+from Modules import terminal_graphics
 
 os.environ.setdefault("ESCDELAY", "50")
 
@@ -22,4 +23,5 @@ def run(stdscr):
 
 if __name__ == "__main__":
     cleanup_old_executable()
+    terminal_graphics.detect()  # Must run before curses takes over the terminal.
     curses.wrapper(run)
