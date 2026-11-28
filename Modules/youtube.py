@@ -4,13 +4,20 @@ import re
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+from typing import Callable, Optional
 
 from yt_dlp import YoutubeDL, DownloadError
 from mutagen.id3 import ID3, APIC
 from mutagen.easyid3 import EasyID3
 
 from Modules.config import CONFIG
-from classes.exceptions import PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError
+from classes.exceptions import (
+    PlaylistNotFoundError,
+    PrivatePlaylistError,
+    UnknownPlaylistError,
+    VideoUnavailableError,
+    SongDownloadError,
+)
 from classes.music import Album, AlbumType, Song
 
 # ----------------------
@@ -29,175 +36,269 @@ ffmpeg_folder = Path(base_path)
 # Prepend to PATH so yt-dlp can find ffmpeg/ffprobe
 os.environ["PATH"] = str(ffmpeg_folder) + os.pathsep + os.environ.get("PATH", "")
 
-# TODO We should probably somehow provide information of progress to the menu
-def get_youtube_playlist(playlist_id) -> Album:
-    """Get an Album from youtube with a playlist_id"""
+AUDIO_FORMAT = "bestaudio/best"
 
-    playlist_url = f"https://www.youtube.com/playlist?list={playlist_id}"
-    ydl_opts = {
-        'extract_flat': False,
-        'no_warnings': True,
-        'quiet': True,
+
+class _SilentLogger:
+    """Swallows yt-dlp output so it doesn't draw over the curses UI. Errors are raised instead."""
+    def debug(self, msg): pass
+    def info(self, msg): pass
+    def warning(self, msg): pass
+    def error(self, msg): pass
+
+
+def _base_opts() -> dict:
+    return {
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "logger": _SilentLogger(),
     }
 
-    album = Album()
-    with YoutubeDL(ydl_opts) as ydl:
+
+# (substring in the yt-dlp error, short reason shown to the user). First match wins.
+_ERROR_REASONS = [
+    ("private video", "Private video"),
+    ("confirm your age", "Age-restricted"),
+    ("not a bot", "Blocked by YouTube bot check (try again later)"),
+    ("members-only", "Members only"),
+    ("channel's members", "Members only"),
+    ("in your country", "Blocked in your country"),
+    ("copyright", "Blocked for copyright"),
+    ("premieres in", "Not released yet"),
+    ("requested format is not available", "No downloadable audio"),
+    ("403", "Forbidden by YouTube (HTTP 403)"),
+    ("429", "Rate limited by YouTube (HTTP 429)"),
+    ("removed", "Removed from YouTube"),
+    ("terminated", "Channel terminated"),
+    ("unavailable", "Video unavailable"),
+    ("ffmpeg", "ffmpeg failed to convert the audio"),
+]
+
+
+def describe_error(error: Exception) -> str:
+    """Turns a yt-dlp error into a short, human readable reason."""
+    msg = str(error)
+    lower = msg.lower()
+
+    for needle, reason in _ERROR_REASONS:
+        if needle in lower:
+            return reason
+
+    # Strip "ERROR: [youtube] <id>: " prefix and keep the first line.
+    msg = re.sub(r"^ERROR:\s*", "", msg)
+    msg = re.sub(r"^\[[^\]]+\]\s*[\w-]+:\s*", "", msg)
+    msg = msg.strip().splitlines()[0] if msg.strip() else type(error).__name__
+    return msg[:80]
+
+
+def _watch_url(video_id: str) -> str:
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def _fill_song(song: Song, info: dict) -> None:
+    song.title = info.get("title") or song.title
+    song.artists = list(dict.fromkeys(info.get("artists") or []))
+    song.duration = info.get("duration") or song.duration
+    song.year = info.get("release_year")
+
+
+def _extract_playlist_flat(playlist_id) -> dict:
+    """Fetches the playlist's entries without resolving every video (fast, never fails per-video)."""
+    opts = _base_opts() | {"extract_flat": "in_playlist"}
+
+    with YoutubeDL(opts) as ydl:
         try:
-            info = ydl.extract_info(playlist_url, download=False)
+            info = ydl.extract_info(f"https://www.youtube.com/playlist?list={playlist_id}", download=False)
         except DownloadError as e:
             error_msg = str(e).lower()
-            if "404" in error_msg or "video unavailable" in error_msg:
+            if "404" in error_msg or "does not exist" in error_msg or "unavailable" in error_msg:
                 raise PlaylistNotFoundError(playlist_id) from e
             elif "private" in error_msg or "sign in" in error_msg:
                 raise PrivatePlaylistError(playlist_id) from e
             else:
-                raise UnknownPlaylistError(f"Unknown error occurred: {e}") from e
+                raise UnknownPlaylistError(f"Unknown error occurred: {describe_error(e)}") from e
 
-        entries = info["entries"]
-        album.name = re.sub(r'(?i)^album\s*-\s*', '', info.get('title')).strip()
-        album.cover_url = entries[0]["thumbnails"][-1]["url"]
-        album.type = AlbumType.ALBUM if info["playlist_count"] > 1 else AlbumType.SINGLE
+    if not info or not info.get("entries"):
+        raise UnknownPlaylistError("The playlist is empty.")
 
+    info["entries"] = [entry for entry in info["entries"] if entry]
+    return info
+
+
+def get_youtube_playlist(
+    playlist_id,
+    progress: Optional[Callable[[int, int, str], None]] = None,
+) -> Album:
+    """
+    Get an Album from youtube with a playlist_id.
+
+    Every song is checked individually, so songs that can't be downloaded
+    (private, region-blocked, age-restricted, ...) are marked unavailable
+    instead of failing the whole playlist.
+
+    Args:
+        progress: optional callback(index, total, title) while songs are being checked.
+    """
+    info = _extract_playlist_flat(playlist_id)
+    entries = info["entries"]
+
+    album = Album()
+    album.name = re.sub(r'(?i)^album\s*-\s*', '', info.get("title") or "").strip()
+    album.type = AlbumType.ALBUM if len(entries) > 1 else AlbumType.SINGLE
+
+    first_available: Optional[dict] = None
+    opts = _base_opts() | {"format": AUDIO_FORMAT}
+
+    with YoutubeDL(opts) as ydl:
         for index, entry in enumerate(entries, start=1):
-            song = Song()
-            song.video_id = entry.get("id")
-            song.title = entry.get("title")
-            song.artists = list(dict.fromkeys(entry.get("artists", [])))
-            song.duration = entry.get("duration")
-            song.year = entry.get("release_year")
-            song.track_number = index
+            video_id = entry.get("id")
+            song = Song(
+                video_id=video_id,
+                title=entry.get("title") or video_id,
+                duration=entry.get("duration"),
+                track_number=index,
+            )
+
+            if progress:
+                progress(index, len(entries), song.title)
+
+            try:
+                video_info = ydl.extract_info(entry.get("url") or _watch_url(video_id), download=False)
+            except DownloadError as e:
+                video_info = None
+                song.unavailable_reason = describe_error(e)
+            else:
+                if video_info is None:
+                    song.unavailable_reason = "Video unavailable"
+
+            if video_info:
+                _fill_song(song, video_info)
+                if first_available is None:
+                    first_available = video_info
+            else:
+                song.selected = False
+
             album.add_song(song)
 
-        first_entry = entries[0]
-        first_artist_list = list(dict.fromkeys(first_entry.get("artists", [])))
+    source = first_available or info
+    thumbnails = source.get("thumbnails") or []
+    album.cover_url = thumbnails[-1]["url"] if thumbnails else source.get("thumbnail")
 
-        if first_artist_list:
-            album.artist = first_artist_list[0]
-        else:
-            album.artist = first_entry.get("artist") or first_entry.get("uploader")
-        return album
+    first_artist_list = list(dict.fromkeys(source.get("artists") or []))
+    if first_artist_list:
+        album.artist = first_artist_list[0]
+    else:
+        album.artist = source.get("artist") or source.get("uploader") or source.get("channel") or ""
+
+    return album
+
 
 def get_youtube_video(video_id) -> Album:
     """Get an Album-like object for a single YouTube video"""
 
     video_url = f"https://music.youtube.com/watch?v={video_id}"
-    ydl_opts = {
-        'quiet': True,
-        'no_warnings': True,
-    }
+    opts = _base_opts() | {"format": AUDIO_FORMAT}
+
+    with YoutubeDL(opts) as ydl:
+        try:
+            info = ydl.extract_info(video_url, download=False)
+        except DownloadError as e:
+            raise VideoUnavailableError(video_id, describe_error(e)) from e
+
+    if not info:
+        raise VideoUnavailableError(video_id, "Video unavailable")
 
     album = Album()
-    with YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(video_url, download=False)
+    album.name = re.sub(r'(?i)^album\s*-\s*', '', info.get("title") or "").strip()
+    album.cover_url = info.get("thumbnail")
+    album.type = AlbumType.SINGLE
 
-        album.name = re.sub(r'(?i)^album\s*-\s*', '', info.get("title")).strip()
-        album.cover_url = info.get("thumbnail")
-        album.type = AlbumType.SINGLE
+    song = Song(video_id=video_id)
+    _fill_song(song, info)
+    song.artists = song.artists or [info.get("artist") or info.get("uploader") or ""]
 
-        song = Song()
-        song.video_id = video_id
-        song.title = info.get("title")
-        song.artists = list(dict.fromkeys(info.get("artists", []))) or [info.get("artist") or info.get("uploader")]
-        song.duration = info.get("duration")
-        song.year = info.get("release_year")
+    album.add_song(song)
+    album.artist = song.artists[0] if len(song.artists) == 1 else "Various Artists"
 
-        album.add_song(song)
-        album.artist = song.artists[0] if len(song.artists) == 1 else "Various Artists"
+    return album
 
-        return album
-    
-def get_youtube_playlist_video_ids(playlist_id) -> list[str]:
-    playlist_url = f"https://www.youtube.com/playlist?list={playlist_id}"
-    ydl_opts = {
-        'extract_flat': False,
-        'no_warnings': True,
-        'quiet': True,
-    }
 
-    with YoutubeDL(ydl_opts) as ydl:
-        try:
-            info = ydl.extract_info(playlist_url, download=False)
-        except DownloadError as e:
-            error_msg = str(e).lower()
-            if "404" in error_msg or "video unavailable" in error_msg:
-                raise PlaylistNotFoundError(playlist_id) from e
-            elif "private" in error_msg or "sign in" in error_msg:
-                raise PrivatePlaylistError(playlist_id) from e
-            else:
-                raise UnknownPlaylistError(f"Unknown error occurred: {e}") from e
+def get_youtube_playlist_entries(playlist_id) -> list[tuple[str, str]]:
+    """Returns (video_id, title) for every entry in the playlist."""
+    info = _extract_playlist_flat(playlist_id)
+    return [(entry.get("id"), entry.get("title") or entry.get("id")) for entry in info["entries"]]
 
-        entries = info["entries"]
 
-        video_ids = []
-        for index, entry in enumerate(entries, start=1):
-            video_id = entry.get("id")
-            video_ids.append(video_id)
-    
-        return video_ids
-
-def download_song(song: Song, album_name: str, album_artist: str, album_type: AlbumType, album_cover_path: str):
+def download_song(
+    song: Song,
+    album_name: str,
+    album_artist: str,
+    album_type: AlbumType,
+    album_cover_path: Optional[str],
+):
+    """Downloads, tags and moves a song into the download dir. Raises SongDownloadError on failure."""
     with TemporaryDirectory() as temp_dir:
-        url = f"https://www.youtube.com/watch?v={song.video_id}"
-
-        ydl_opts = {
-            'format': 'bestaudio/best',
-            'outtmpl': os.path.join(temp_dir, '%(id)s.%(ext)s'),
-            'postprocessors': [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '256',
+        opts = _base_opts() | {
+            "format": AUDIO_FORMAT,
+            "outtmpl": os.path.join(temp_dir, "%(id)s.%(ext)s"),
+            "postprocessors": [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "256",
             }],
-            'quiet': True,
-            'noprogress': True,
-            'ignoreerrors': True,
-            'noplaylist': True,
-            'extract_flat': False,
-            'no_warnings': True,
+            "noplaylist": True,
         }
 
-        with YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+        with YoutubeDL(opts) as ydl:
+            try:
+                ydl.download([_watch_url(song.video_id)])
+            except DownloadError as e:
+                raise SongDownloadError(song.title, describe_error(e)) from e
 
         mp3_path = os.path.join(temp_dir, f"{song.video_id}.mp3")
+        if not os.path.isfile(mp3_path):
+            raise SongDownloadError(song.title, "ffmpeg did not produce an MP3")
 
-        audio = EasyID3(mp3_path)
-        audio['title'] = song.title
-        audio['artist'] = ", ".join(song.artists)
-        audio['date'] = str(song.year)
-        audio['tracknumber'] = str(song.track_number)
+        try:
+            audio = EasyID3(mp3_path)
+            audio["title"] = song.title
+            audio["artist"] = ", ".join(song.artists)
+            if song.year:
+                audio["date"] = str(song.year)
+            audio["tracknumber"] = str(song.track_number)
+            audio["album"] = album_name
+            audio["albumartist"] = album_artist
+            audio.save()
 
-        audio['album'] = album_name
-        audio['albumartist'] = album_artist
-        audio.save()
-
-        audio = ID3(mp3_path)
-        with open(album_cover_path, 'rb') as img:
-            audio.add(APIC(
-                encoding=3,
-                mime='image/jpeg',
-                type=3,
-                desc='Cover',
-                data=img.read()
-            ))
-        audio.save()
+            if album_cover_path:
+                audio = ID3(mp3_path)
+                with open(album_cover_path, "rb") as img:
+                    audio.add(APIC(
+                        encoding=3,
+                        mime="image/jpeg",
+                        type=3,
+                        desc="Cover",
+                        data=img.read(),
+                    ))
+                audio.save()
+        except Exception as e:
+            raise SongDownloadError(song.title, f"Failed to write tags: {e}") from e
 
         final_dir = CONFIG.download_dir
 
         if CONFIG.group_by_artist:
-            raw_album_artist = album_artist
-            album_artist = sanitize_filename(raw_album_artist)
-            final_dir = os.path.join(CONFIG.download_dir, album_artist)
+            final_dir = os.path.join(final_dir, sanitize_filename(album_artist))
 
         if CONFIG.group_by_album and album_type != AlbumType.SINGLE:
-            raw_album_name = album_name
-            album_name = sanitize_filename(raw_album_name)
-            final_dir = os.path.join(final_dir, album_name)
+            final_dir = os.path.join(final_dir, sanitize_filename(album_name))
 
-        os.makedirs(final_dir, exist_ok=True)
-        title = sanitize_filename(song.title)
-        final_dir = os.path.join(final_dir, f"{title}.mp3")
-
-        shutil.move(mp3_path, final_dir)
+        try:
+            os.makedirs(final_dir, exist_ok=True)
+            destination = os.path.join(final_dir, f"{sanitize_filename(song.title)}.mp3")
+            shutil.move(mp3_path, destination)
+        except OSError as e:
+            raise SongDownloadError(song.title, f"Couldn't save file: {e.strerror or e}") from e
 
 def sanitize_filename(name: str) -> str:
     return re.sub(r'[\\/*?:"<>|]', "", name)

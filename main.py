@@ -15,6 +15,8 @@ def run(stdscr):
     curses.curs_set(0)
     curses.start_color()
     curses.init_pair(1, curses.COLOR_CYAN, curses.COLOR_BLACK)
+    if curses.COLORS >= 16:
+        curses.init_pair(2, 8, curses.COLOR_BLACK)  # gray, for unavailable items
 
     main_menu(stdscr)
 

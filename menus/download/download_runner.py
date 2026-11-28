@@ -1,0 +1,62 @@
+import curses
+from typing import Callable
+
+from menus.utils.helper import UiHelper
+
+# (label shown to the user, function that downloads one song)
+DownloadJob = tuple[str, Callable[[], None]]
+
+
+def _failure_reason(error: Exception) -> str:
+    return getattr(error, "reason", None) or str(error) or type(error).__name__
+
+
+def run_downloads(stdscr, jobs: list[DownloadJob]) -> None:
+    """
+    Runs every job, keeps going when one fails, then shows a summary
+    with the option to retry the failed ones.
+    """
+    helper = UiHelper(stdscr)
+    curses.curs_set(0)
+
+    total = len(jobs)
+    succeeded = 0
+    pending = jobs
+
+    while True:
+        failed: list[tuple[str, Callable[[], None], str]] = []
+
+        for index, (label, job) in enumerate(pending, start=1):
+            stdscr.clear()
+            width = stdscr.getmaxyx()[1]
+            helper.render_title("📥 Downloading songs...")
+            stdscr.addstr(2, 0, f"Currently downloading ({index}/{len(pending)}): {label}"[:width - 1])
+            if failed:
+                stdscr.addstr(3, 0, f"{len(failed)} failed so far"[:width - 1], curses.A_DIM)
+            stdscr.refresh()
+
+            try:
+                job()
+            except Exception as e:  # One bad song shouldn't stop the rest.
+                failed.append((label, job, _failure_reason(e)))
+
+        succeeded += len(pending) - len(failed)
+
+        if not failed:
+            helper.render_message("📥 Download complete", [f"All {total} songs downloaded."]
+                                  if succeeded == total else [f"Downloaded {succeeded}/{total} songs."])
+            return
+
+        lines = [f"Downloaded {succeeded}/{total} songs. {len(failed)} failed:", ""]
+        lines += [f"  ✗ {label} — {reason}" for label, _, reason in failed]
+
+        key = helper.render_message(
+            "📥 Download finished with errors",
+            lines,
+            footer="Press R to retry the failed songs, any other key to return.",
+        )
+
+        if key not in (ord("r"), ord("R")):
+            return
+
+        pending = [(label, job) for label, job, _ in failed]

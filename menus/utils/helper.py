@@ -12,6 +12,35 @@ class UiHelper:
         self.stdscr.addstr(0, 0, title + "\n")
         self.stdscr.attroff(curses.color_pair(1))
 
+    @staticmethod
+    def gray_attr() -> int:
+        """Attribute for grayed-out / disabled text."""
+        if curses.has_colors() and curses.COLORS >= 16:
+            return curses.color_pair(2) | curses.A_DIM
+        return curses.A_DIM
+
+    def render_message(self, title: str, lines: list[str], footer: str = "Press any key to return.") -> int:
+        """Shows a screen of text (clipped to the terminal size) and returns the key pressed."""
+        self.stdscr.clear()
+        height, width = self.stdscr.getmaxyx()
+        self.render_title(title)
+
+        body = list(lines)
+        max_lines = max(0, height - 4)
+        if len(body) > max_lines:
+            hidden = len(body) - max_lines + 1
+            body = body[:max_lines - 1] + [f"... and {hidden} more"]
+
+        for y, line in enumerate(body, start=2):
+            self.stdscr.addstr(y, 0, line[:width - 1])
+
+        if footer:
+            self.stdscr.addstr(min(len(body) + 3, height - 1), 0, footer[:width - 1], curses.A_BOLD)
+
+        self.stdscr.refresh()
+        curses.flushinp()
+        return self.stdscr.getch()
+
     def render_subtitle(self, subtitle: str) -> None:
         self.stdscr.addstr(1, 0, subtitle + "\n")
             

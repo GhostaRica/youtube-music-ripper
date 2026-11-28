@@ -1,13 +1,23 @@
 import curses
+from functools import partial
 from urllib.parse import urlparse, parse_qs
 
 from Modules import youtube, image_utils
 from menus.utils.helper import UiHelper
 from classes.music.album import Album
+from classes.exceptions import (
+    PlaylistNotFoundError,
+    PrivatePlaylistError,
+    UnknownPlaylistError,
+    VideoUnavailableError,
+)
+from menus.download.download_runner import run_downloads
 
 #TODO this needs a refactor to use the general ui helper instead of doing all this custom stuff
 
 def format_duration(seconds):
+    if seconds is None:
+        return "?:??"
     minutes = int(seconds) // 60
     seconds = int(seconds) % 60
     return f"{minutes}:{seconds:02d}"
@@ -28,39 +38,63 @@ def download_album_menu(stdscr):
 
 def pre_download_menu(stdscr, url:str):
     helper = UiHelper(stdscr)
+    title = "📥 Download Menu"
+
+    def show_progress(index: int, total: int, song_title: str) -> None:
+        stdscr.clear()
+        width = stdscr.getmaxyx()[1]
+        helper.render_title(title)
+        stdscr.addstr(2, 0, "Please wait whilst song metadata is being loaded:")
+        stdscr.addstr(3, 0, f"Checking ({index}/{total}): {song_title}"[:width - 1])
+        stdscr.refresh()
 
     stdscr.clear()
-    helper.render_title("📥 Download Menu")
-    stdscr.addstr("Please wait whilst song metadata is being loaded:\n")
+    helper.render_title(title)
+    stdscr.addstr(2, 0, "Please wait whilst song metadata is being loaded:")
     stdscr.refresh()
 
-    if "youtube.com/playlist" in url:
-        parsed_url = urlparse(url)
-        query = parse_qs(parsed_url.query)
-        playlist_id = query.get("list", [None])[0]
+    parsed_url = urlparse(url)
+    query = parse_qs(parsed_url.query)
 
-        album = youtube.get_youtube_playlist(playlist_id)
-        if album.get_songs_count() == 1:
-            # TODO when there is only one song i should show the single song menu
-            pass
-        else:
-            playlist_menu(stdscr, album)
+    try:
+        if "youtube.com/playlist" in url:
+            playlist_id = query.get("list", [None])[0]
+            if not playlist_id:
+                helper.render_message(title, ["That playlist URL has no 'list=' id."])
+                return
 
-        start_download(stdscr, album)
+            album = youtube.get_youtube_playlist(playlist_id, progress=show_progress)
 
-    elif "youtu" in url:
-        parsed_url = urlparse(url)
+            if album.get_songs_count() == 1:
+                # TODO when there is only one song i should show the single song menu
+                song = album.songs[0]
+                if not song.available:
+                    helper.render_message(title, [f"'{song.title}' can't be downloaded: {song.unavailable_reason}"])
+                    return
+            else:
+                playlist_menu(stdscr, album)
 
-        # Case 1: Standard watch URL: https://www.youtube.com/watch?v=VIDEO_ID
-        query = parse_qs(parsed_url.query)
-        video_id = query.get("v", [None])[0]
+            start_download(stdscr, album)
 
-        # Case 2: Share URL: https://youtu.be/VIDEO_ID?si=...
-        if not video_id and parsed_url.netloc == "youtu.be":
-            video_id = parsed_url.path.lstrip("/")
+        elif "youtu" in url:
+            # Case 1: Standard watch URL: https://www.youtube.com/watch?v=VIDEO_ID
+            video_id = query.get("v", [None])[0]
 
-        album = youtube.get_youtube_video(video_id)
-        start_download(stdscr, album)
+            # Case 2: Share URL: https://youtu.be/VIDEO_ID?si=...
+            if not video_id and parsed_url.netloc == "youtu.be":
+                video_id = parsed_url.path.lstrip("/")
+
+            if not video_id:
+                helper.render_message(title, ["Couldn't find a video id in that URL."])
+                return
+
+            album = youtube.get_youtube_video(video_id)
+            start_download(stdscr, album)
+
+    except (PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError) as e:
+        helper.render_message(title, [f"Couldn't load playlist: {e}"])
+    except VideoUnavailableError as e:
+        helper.render_message(title, [f"This video can't be downloaded: {e.reason}"])
 
 def playlist_menu(stdscr, album: Album):
     curses.curs_set(0)
@@ -73,21 +107,31 @@ def playlist_menu(stdscr, album: Album):
         header = "Select songs to download (SPACE to toggle, A to toggle all, E to edit, ENTER to confirm):"
         stdscr.addstr(0, 0, header[:width - 1], curses.A_BOLD)
 
+        unavailable_count = sum(1 for song in album.songs if not song.available)
+        if unavailable_count:
+            note = f"{unavailable_count} song(s) can't be downloaded and are grayed out."
+            stdscr.addstr(1, 0, note[:width - 1], UiHelper.gray_attr())
+
         max_visible = height - 3
         start = max(0, current - max_visible + 1)
         end = min(album.get_songs_count(), start + max_visible)
 
         for idx in range(start, end):
             song = album.songs[idx]
-            marker = "[X]" if song.selected else "[ ]"
-            title_str = f"{marker} {song.title} ({format_duration(song.duration)})"
-            display_line = title_str[:width - 4]
             y = 2 + idx - start
 
-            if idx == current:
-                stdscr.addstr(y, 2, display_line, curses.A_REVERSE)
+            if song.available:
+                marker = "[X]" if song.selected else "[ ]"
+                title_str = f"{marker} {song.title} ({format_duration(song.duration)})"
+                attr = curses.A_NORMAL
             else:
-                stdscr.addstr(y, 2, display_line)
+                title_str = f"[-] {song.title} — {song.unavailable_reason}"
+                attr = UiHelper.gray_attr()
+
+            if idx == current:
+                attr |= curses.A_REVERSE
+
+            stdscr.addstr(y, 2, title_str[:width - 4], attr)
 
         key = stdscr.getch()
 
@@ -98,11 +142,14 @@ def playlist_menu(stdscr, album: Album):
         elif key in (curses.KEY_ENTER, 10, 13):
             break
         elif key == ord(' '):
-            album.songs[current].selected = not album.songs[current].selected
+            song = album.songs[current]
+            if song.available:
+                song.selected = not song.selected
         elif key in (ord('a'), ord('A')):
             # Turn everything off if anything is selected, otherwise turn everything back on.
-            new_state = not any(song.selected for song in album.songs)
-            for song in album.songs:
+            available = [song for song in album.songs if song.available]
+            new_state = not any(song.selected for song in available)
+            for song in available:
                 song.selected = new_state
         elif key == ord('e'):
             song_menu(stdscr, album.songs[current])
@@ -162,18 +209,19 @@ def song_menu(stdscr, song):
 
 def start_download(stdscr, album: Album):
     helper = UiHelper(stdscr)
-    total = album.get_selected_songs_count()
-    downloaded_cover = image_utils.download_thumbnail(album.cover_url)
+    songs = album.get_selected_songs()
 
-    for index, song in enumerate(album.get_selected_songs(), start=1):
-        stdscr.clear()
-        curses.curs_set(0)
-        helper.render_title("📥 Downloading songs...\n")
-        stdscr.addstr(2, 0, f"Currently downloading: ({index}/{total}): {song.title}")
-        stdscr.refresh()
+    if not songs:
+        helper.render_message("📥 Download Menu", ["No songs selected."])
+        return
 
-        youtube.download_song(song, album.name, album.artist, album.type, downloaded_cover)
+    try:
+        downloaded_cover = image_utils.download_thumbnail(album.cover_url) if album.cover_url else None
+    except Exception:
+        downloaded_cover = None  # Download the songs without cover art rather than not at all.
 
-    stdscr.addstr(4, 0, "All songs downloaded. Press any key to return.")
-    stdscr.refresh()
-    stdscr.getch()
+    jobs = [
+        (song.title, partial(youtube.download_song, song, album.name, album.artist, album.type, downloaded_cover))
+        for song in songs
+    ]
+    run_downloads(stdscr, jobs)

@@ -1,9 +1,10 @@
-import curses
+from functools import partial
 from urllib.parse import urlparse, parse_qs
 
 from Modules import youtube, image_utils
 from menus.utils.helper import UiHelper
-from classes.music.album import Album
+from classes.exceptions import PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError
+from menus.download.download_runner import run_downloads
 
 #TODO this needs a refactor to use the general ui helper instead of doing all this custom stuff
 
@@ -39,27 +40,25 @@ def pre_download_menu(stdscr, url:str):
         query = parse_qs(parsed_url.query)
         playlist_id = query.get("list", [None])[0]
 
-        video_ids = youtube.get_youtube_playlist_video_ids(playlist_id)
+        try:
+            entries = youtube.get_youtube_playlist_entries(playlist_id)
+        except (PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError) as e:
+            helper.render_message("📥 Download Menu", [f"Couldn't load playlist: {e}"])
+            return
 
-        start_download(stdscr, video_ids)
+        start_download(stdscr, entries)
 
-def start_download(stdscr, video_ids: list[str]):
-    helper = UiHelper(stdscr)
-    total = len(video_ids)
+def _download_video(video_id: str) -> None:
+    album = youtube.get_youtube_video(video_id)  # Raises VideoUnavailableError if blocked.
+    song = album.songs.pop()
 
-    for index, video_id in enumerate(video_ids, start=1):
-        stdscr.clear()
-        curses.curs_set(0)
-        helper.render_title("📥 Downloading songs...\n")
-        album = youtube.get_youtube_video(video_id)
-        song = album.songs.pop()
-        stdscr.addstr(2, 0, f"Currently downloading: ({index}/{total}): {song.title}")
-        stdscr.refresh()
+    try:
+        downloaded_cover = image_utils.download_thumbnail(album.cover_url) if album.cover_url else None
+    except Exception:
+        downloaded_cover = None
 
-        downloaded_cover = image_utils.download_thumbnail(album.cover_url)
+    youtube.download_song(song, album.name, album.artist, album.type, downloaded_cover)
 
-        youtube.download_song(song, album.name, album.artist, album.type, downloaded_cover)
-
-    stdscr.addstr(4, 0, "All songs downloaded. Press any key to return.")
-    stdscr.refresh()
-    stdscr.getch()
+def start_download(stdscr, entries: list[tuple[str, str]]):
+    jobs = [(title, partial(_download_video, video_id)) for video_id, title in entries]
+    run_downloads(stdscr, jobs)
