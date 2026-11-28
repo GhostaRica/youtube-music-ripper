@@ -236,8 +236,19 @@ def download_song(
     album_artist: str,
     album_type: AlbumType,
     album_cover_path: Optional[str],
-):
-    """Downloads, tags and moves a song into the download dir. Raises SongDownloadError on failure."""
+) -> str:
+    """
+    Downloads, tags and moves a song into the download dir.
+
+    Returns "downloaded", or "skipped" if the file already exists and the
+    existing files setting is "skip". Raises SongDownloadError on failure.
+    """
+    final_dir = get_destination_dir(album_name, album_artist, album_type)
+    destination = os.path.join(final_dir, f"{build_filename(song, album_artist, album_type)}.mp3")
+
+    if os.path.exists(destination) and CONFIG.existing_files == "skip":
+        return "skipped"  # Checked before downloading so nothing is wasted.
+
     with TemporaryDirectory() as temp_dir:
         opts = _base_opts() | {
             "format": AUDIO_FORMAT,
@@ -285,20 +296,39 @@ def download_song(
         except Exception as e:
             raise SongDownloadError(song.title, f"Failed to write tags: {e}") from e
 
-        final_dir = CONFIG.download_dir
-
-        if CONFIG.group_by_artist:
-            final_dir = os.path.join(final_dir, sanitize_filename(album_artist))
-
-        if CONFIG.group_by_album and album_type != AlbumType.SINGLE:
-            final_dir = os.path.join(final_dir, sanitize_filename(album_name))
-
         try:
             os.makedirs(final_dir, exist_ok=True)
-            destination = os.path.join(final_dir, f"{build_filename(song, album_artist, album_type)}.mp3")
+
+            if os.path.exists(destination):
+                if CONFIG.existing_files == "rename":
+                    destination = _unique_path(destination)
+                else:
+                    os.remove(destination)
+
             shutil.move(mp3_path, destination)
         except OSError as e:
             raise SongDownloadError(song.title, f"Couldn't save file: {e.strerror or e}") from e
+
+    return "downloaded"
+
+def get_destination_dir(album_name: str, album_artist: str, album_type: AlbumType) -> str:
+    final_dir = CONFIG.download_dir
+
+    if CONFIG.group_by_artist:
+        final_dir = os.path.join(final_dir, sanitize_filename(album_artist))
+
+    if CONFIG.group_by_album and album_type != AlbumType.SINGLE:
+        final_dir = os.path.join(final_dir, sanitize_filename(album_name))
+
+    return final_dir
+
+def _unique_path(path: str) -> str:
+    """'Song.mp3' -> 'Song (1).mp3', 'Song (2).mp3', ... whichever is free."""
+    base, ext = os.path.splitext(path)
+    counter = 1
+    while os.path.exists(f"{base} ({counter}){ext}"):
+        counter += 1
+    return f"{base} ({counter}){ext}"
 
 def build_filename(song: Song, album_artist: str, album_type: AlbumType) -> str:
     """Filename (without extension) according to the filename format setting."""

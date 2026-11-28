@@ -23,6 +23,12 @@ FILENAME_FORMATS = {
     "track_artist_title": "01 - Artist - Title",
 }
 
+EXISTING_FILE_ACTIONS = {
+    "skip": "Skip",
+    "overwrite": "Overwrite",
+    "rename": "Keep both (rename new)",
+}
+
 
 def _save_json() -> None:
     with CONFIG_FILE.open("w", encoding="utf-8") as f:
@@ -56,6 +62,7 @@ class Config:
     group_by_artist = _Setting("GROUP_BY_ARTIST", True)
     group_by_album = _Setting("GROUP_BY_ALBUM", True)
     filename_format = _Setting("FILENAME_FORMAT", "title", choices=FILENAME_FORMATS)
+    existing_files = _Setting("EXISTING_FILES", "skip", choices=EXISTING_FILE_ACTIONS)
 
 
 CONFIG = Config()

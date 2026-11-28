@@ -2,7 +2,7 @@ from typing import Optional
 
 from menus.menu_item import MenuItem
 from menus.utils.helper import UiHelper
-from Modules.config import CONFIG, FILENAME_FORMATS
+from Modules.config import CONFIG, FILENAME_FORMATS, EXISTING_FILE_ACTIONS
 
 def settings_menu(stdscr):
     helper = UiHelper(stdscr)
@@ -16,6 +16,7 @@ def settings_menu(stdscr):
             MenuItem("group_artist", "Group by Artist Folder", CONFIG.group_by_artist, action=toggle_group_artist),
             MenuItem("group_album", "Group by Album Folder", CONFIG.group_by_album, action=toggle_group_album),
             MenuItem("filename_format", "Filename Format", FILENAME_FORMATS[CONFIG.filename_format], action=choose_filename_format),
+            MenuItem("existing_files", "If File Already Exists", EXISTING_FILE_ACTIONS[CONFIG.existing_files], action=choose_existing_files),
             MenuItem("back", "Return to Main Menu")
         ]
 
@@ -62,3 +63,8 @@ def choose_filename_format(stdscr):
     choice = choose_option(stdscr, "🏷️ Filename Format", FILENAME_FORMATS, CONFIG.filename_format)
     if choice:
         CONFIG.filename_format = choice
+
+def choose_existing_files(stdscr):
+    choice = choose_option(stdscr, "📄 If File Already Exists", EXISTING_FILE_ACTIONS, CONFIG.existing_files)
+    if choice:
+        CONFIG.existing_files = choice

@@ -21,6 +21,7 @@ def run_downloads(stdscr, jobs: list[DownloadJob]) -> None:
 
     total = len(jobs)
     succeeded = 0
+    skipped = 0
     pending = jobs
 
     while True:
@@ -36,18 +37,20 @@ def run_downloads(stdscr, jobs: list[DownloadJob]) -> None:
             stdscr.refresh()
 
             try:
-                job()
+                if job() == "skipped":
+                    skipped += 1
             except Exception as e:  # One bad song shouldn't stop the rest.
                 failed.append((label, job, _failure_reason(e)))
 
         succeeded += len(pending) - len(failed)
+        skipped_note = f" ({skipped} skipped, already downloaded)" if skipped else ""
 
         if not failed:
-            helper.render_message("📥 Download complete", [f"All {total} songs downloaded."]
-                                  if succeeded == total else [f"Downloaded {succeeded}/{total} songs."])
+            summary = f"All {total} songs done{skipped_note}." if succeeded == total else f"Done {succeeded}/{total} songs{skipped_note}."
+            helper.render_message("📥 Download complete", [summary])
             return
 
-        lines = [f"Downloaded {succeeded}/{total} songs. {len(failed)} failed:", ""]
+        lines = [f"Done {succeeded}/{total} songs{skipped_note}. {len(failed)} failed:", ""]
         lines += [f"  ✗ {label} — {reason}" for label, _, reason in failed]
 
         key = helper.render_message(

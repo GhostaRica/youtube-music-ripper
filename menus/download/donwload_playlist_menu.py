@@ -48,7 +48,7 @@ def pre_download_menu(stdscr, url:str):
 
         start_download(stdscr, entries)
 
-def _download_video(video_id: str) -> None:
+def _download_video(video_id: str) -> str:
     album = youtube.get_youtube_video(video_id)  # Raises VideoUnavailableError if blocked.
     song = album.songs.pop()
 
@@ -57,7 +57,7 @@ def _download_video(video_id: str) -> None:
     except Exception:
         downloaded_cover = None
 
-    youtube.download_song(song, album.name, album.artist, album.type, downloaded_cover)
+    return youtube.download_song(song, album.name, album.artist, album.type, downloaded_cover)
 
 def start_download(stdscr, entries: list[tuple[str, str]]):
     jobs = [(title, partial(_download_video, video_id)) for video_id, title in entries]
