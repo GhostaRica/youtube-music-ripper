@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Download ffmpeg
+        shell: bash
+        run: |
+          mkdir ffmpeg
+          wget https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz -O ffmpeg.tar.xz
+          tar -xf ffmpeg.tar.xz --strip-components=1 -C ffmpeg
+
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          pyinstaller --onefile main.py -n youtube-music-ripper \
+              --collect-all yt_dlp_ejs \
+              --add-binary "ffmpeg/ffmpeg:." \
+              --add-binary "ffmpeg/ffprobe:."
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/youtube-music-ripper
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          pip install -r requirements.txt
+          pip install pyinstaller windows-curses
+
+      - name: Download and extract ffmpeg
+        shell: bash
+        run: |
+          curl -L -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip
+          unzip -q ffmpeg.zip -d ffmpeg_temp
+          mkdir -p ffmpeg
+          cp ffmpeg_temp/*/bin/* ffmpeg/
+
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          pyinstaller --onefile main.py -n youtube-music-ripper \
+              --collect-all yt_dlp_ejs \
+              --add-binary "ffmpeg/ffmpeg.exe;." \
+              --add-binary "ffmpeg/ffprobe.exe;."
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/youtube-music-ripper.exe
+          if-no-files-found: error
+
+  # Runs once both builds succeed, so a release never goes out with a missing file.
+  release:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (with full history for the notes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate release notes from commits
+        shell: bash
+        run: python3 .github/scripts/release_notes.py "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > release-notes.md
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          # Asset names must stay the same: the in-app updater looks for them.
+          files: |
+            release/youtube-music-ripper
+            release/youtube-music-ripper.exe
