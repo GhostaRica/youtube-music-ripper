@@ -2,6 +2,7 @@ import os
 import curses
 
 from menus.main_menu import main_menu
+from Modules.updater import cleanup_old_executable
 
 os.environ.setdefault("ESCDELAY", "50")
 
@@ -18,4 +19,5 @@ def run(stdscr):
     main_menu(stdscr)
 
 if __name__ == "__main__":
+    cleanup_old_executable()
     curses.wrapper(run)
