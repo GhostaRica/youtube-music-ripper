@@ -88,6 +88,7 @@ jobs:
 
       # gyan.dev's essentials build from its official GitHub mirror (reachable from Actions).
       # Falls back to gyan.dev itself, then BtbN's larger build.
+      # Zips are handled with Python: the Windows runner's Git Bash has no unzip.
       - name: Download and extract ffmpeg
         shell: bash
         env:
@@ -98,18 +99,18 @@ jobs:
           url=$(curl -fsSL --retry 3 "${auth[@]}" https://api.github.com/repos/GyanD/codexffmpeg/releases/latest \
                 | python -c "import sys, json; print(next(a['browser_download_url'] for a in json.load(sys.stdin)['assets'] if a['name'].endswith('essentials_build.zip')))" 2>/dev/null) || url=""
 
-          if ! ([ -n "$url" ] && curl -fsSL --retry 3 -o ffmpeg.zip "$url" && unzip -tq ffmpeg.zip); then
+          if ! ([ -n "$url" ] && curl -fsSL --retry 3 -o ffmpeg.zip "$url" && python -m zipfile -t ffmpeg.zip >/dev/null); then
             echo "::warning::GyanD/codexffmpeg download failed, trying gyan.dev"
             if ! (curl -fsSL --retry 3 -o ffmpeg.zip https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip \
-                  && unzip -tq ffmpeg.zip); then
+                  && python -m zipfile -t ffmpeg.zip >/dev/null); then
               echo "::warning::gyan.dev download failed, using BtbN's (larger) ffmpeg build"
               curl -fsSL --retry 3 -o ffmpeg.zip \
                 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
-              unzip -tq ffmpeg.zip
+              python -m zipfile -t ffmpeg.zip >/dev/null
             fi
           fi
 
-          unzip -q ffmpeg.zip -d ffmpeg_temp
+          python -m zipfile -e ffmpeg.zip ffmpeg_temp
           mkdir -p ffmpeg
           cp ffmpeg_temp/*/bin/ffmpeg.exe ffmpeg_temp/*/bin/ffprobe.exe ffmpeg/
           ls -l ffmpeg
