@@ -2,14 +2,58 @@ name: Release
 
 on:
   push:
+    # A version bump on main is tagged and released automatically.
+    branches:
+      - main
+    paths:
+      - version.py
+    # Pushing a tag by hand still works too.
     tags:
       - "v*"
 
 permissions:
   contents: write
 
+# Never build the same ref twice at once (e.g. two quick pushes to main).
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  # Decides which tag to release, and whether there is anything to release at all.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check version
+        id: check
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+            release=true
+          else
+            version=$(python3 -c "import re; print(re.search(r'__version__\s*=\s*[\"\']([^\"\']+)', open('version.py').read())[1])")
+            tag="v$version"
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "$tag already exists, nothing to release."
+              release=false
+            else
+              echo "New version: releasing $tag"
+              release=true
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
   build-linux:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -70,6 +114,8 @@ jobs:
           if-no-files-found: error
 
   build-windows:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -132,17 +178,25 @@ jobs:
 
   # Runs once both builds succeed, so a release never goes out with a missing file.
   release:
-    needs: [build-linux, build-windows]
+    needs: [version, build-linux, build-windows]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - name: Checkout (with full history for the notes)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # On a main push the tag doesn't exist yet; the notes script needs it locally.
+      # The release step below creates it on GitHub (on this exact commit).
+      - name: Create tag locally
+        shell: bash
+        run: git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag "$TAG" "$GITHUB_SHA"
+
       - name: Generate release notes from commits
         shell: bash
-        run: python3 .github/scripts/release_notes.py "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" > release-notes.md
+        run: python3 .github/scripts/release_notes.py "$TAG" "$GITHUB_REPOSITORY" > release-notes.md
 
       - name: Download builds
         uses: actions/download-artifact@v4
@@ -153,6 +207,8 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
           body_path: release-notes.md
           # Asset names must stay the same: the in-app updater looks for them.
           files: |
