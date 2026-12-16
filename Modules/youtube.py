@@ -135,7 +135,8 @@ def _watch_url(video_id: str) -> str:
 
 
 def _fill_song(song: Song, info: dict) -> None:
-    song.title = info.get("title") or song.title
+    # YouTube truncates long video titles ("..."); YouTube Music's track name is the full one.
+    song.title = info.get("track") or info.get("title") or song.title
     song.artists = list(dict.fromkeys(info.get("artists") or []))
     song.duration = info.get("duration") or song.duration
     song.year = info.get("release_year")
