@@ -7,6 +7,8 @@ class Song:
     video_id: str = ""
     title: str = ""
     artists: List[str] = field(default_factory=list)
+    # This song's own album artist; None means it's linked to the album's.
+    album_artist: Optional[str] = None
     duration: Optional[int] = None
     year: Optional[int] = None
     genres: List[str] = field(default_factory=list)

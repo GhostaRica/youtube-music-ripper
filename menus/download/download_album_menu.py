@@ -138,8 +138,10 @@ LABEL_WIDTH = 14  # Fits "Album artist: "
 def _label(text: str) -> str:
     return f"{text + ':':<{LABEL_WIDTH}}"
 
-def get_album_artist(album: Album) -> str:
-    """The album artist that will be written to the tags and used for the folder."""
+def get_album_artist(song: Song, album: Album) -> str:
+    """The album artist that will be written to the song's tags and used for its folder."""
+    if song.album_artist is not None:
+        return song.album_artist
     if album.custom_artist:
         return album.custom_artist
     if CONFIG.use_various_artists and album.type != AlbumType.SINGLE and album.is_compilation:
@@ -164,7 +166,7 @@ def _field_value(song: Song, album: Album, key: str) -> str:
     if key == "album":
         return album.name
     if key == "album_artist":
-        return get_album_artist(album)
+        return get_album_artist(song, album)
     if key == "track":
         return str(song.track_number)
     if key == "year":
@@ -195,7 +197,9 @@ def _apply_field(song: Song, album: Album, key: str, text: str) -> Optional[str]
     elif key == "album_artist":
         if not text:
             return "Album artist can't be empty"
-        if text != get_album_artist(album):  # Unchanged: keep choosing it automatically.
+        if song.album_artist is not None:
+            song.album_artist = text
+        elif text != get_album_artist(song, album):  # Unchanged: keep choosing it automatically.
             album.custom_artist = text
     elif key == "track":
         if not text.isdigit() or int(text) < 1:
@@ -225,6 +229,22 @@ def _apply_field(song: Song, album: Album, key: str, text: str) -> Optional[str]
             song.end_time = None if seconds is None or seconds == song.duration else seconds
 
     return None
+
+def _toggle_album_artist_link(song: Song, album: Album) -> str:
+    """Links or unlinks the song's album artist. Returns a message for the user."""
+    if song.album_artist is None:
+        song.album_artist = get_album_artist(song, album)
+        return "Unlinked: changes only apply to this song"
+    song.album_artist = None
+    return "Linked: uses the same album artist as the other songs"
+
+def _album_artist_text(song: Song, album: Album, width: int) -> str:
+    """The album artist, marked when it's unlinked, clipped to `width` columns."""
+    name = get_album_artist(song, album) or "-"
+    if song.album_artist is None:
+        return clip_text(name, width)
+    marker = " (unlinked)"
+    return clip_text(name, width - len(marker)) + marker
 
 def _edit_inline(stdscr, y: int, x: int, width: int, label: str, value: str) -> Optional[str]:
     """One-line text editor drawn in place. Returns the text, or None on ESC."""
@@ -315,12 +335,21 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     if edit_field is not None:
         for index, (key, label) in enumerate(EDIT_FIELDS):
             attr = curses.A_REVERSE if index == edit_field else 0
-            _put(stdscr, y, x, _label(label) + _field_value(song, album, key), attr, panel_width)
+            if key == "album_artist":
+                value = _album_artist_text(song, album, panel_width - LABEL_WIDTH)
+            else:
+                value = _field_value(song, album, key)
+            _put(stdscr, y, x, _label(label) + value, attr, panel_width)
             field_rows[index] = y
             y += 1
         _put(stdscr, y, x, _label("Length") + length, curses.A_DIM, panel_width)
         y += 2
         hint = "ENTER change  ↑↓ field  ← back"
+        if EDIT_FIELDS[edit_field][0] == "album_artist" and album.get_songs_count() > 1:
+            if song.album_artist is None:
+                hint = "ENTER change for all  L unlink  ← back"
+            else:
+                hint = "ENTER change  L link  ← back"
         _put(stdscr, y, x, hint, curses.A_DIM, panel_width)
     else:
         for line in wrap_text(song.title or "Unknown title", panel_width)[:2]:
@@ -330,7 +359,7 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
         details = [
             ("Artist", ", ".join(song.artists) or (album.artist if song.available else "") or "Unknown"),
             ("Album", album.name or "-"),
-            ("Album artist", get_album_artist(album) or "-"),
+            ("Album artist", _album_artist_text(song, album, panel_width - LABEL_WIDTH)),
             ("Track", f"{song.track_number} of {album.get_songs_count()}"),
             ("Length", length),
             ("Year", str(song.year) if song.year else "-"),
@@ -471,6 +500,9 @@ def playlist_menu(stdscr, album: Album) -> bool:
                     edit_field = max(0, edit_field - 1)
                 elif key == curses.KEY_DOWN:
                     edit_field = min(len(EDIT_FIELDS) - 1, edit_field + 1)
+                elif (key in (ord('l'), ord('L')) and album.get_songs_count() > 1
+                      and EDIT_FIELDS[edit_field][0] == "album_artist"):
+                    message = (_toggle_album_artist_link(song, album), False)
                 elif key in (curses.KEY_ENTER, 10, 13) and edit_field in field_rows:
                     field_key, label = EDIT_FIELDS[edit_field]
                     stdscr.timeout(-1)
@@ -484,8 +516,8 @@ def playlist_menu(stdscr, album: Album) -> bool:
                             message = (error, True)
                         elif field_key == "album":
                             message = ("Album name changed for all songs", False)
-                        elif field_key == "album_artist":
-                            message = ("Album artist changed for all songs", False)
+                        elif field_key == "album_artist" and song.album_artist is None:
+                            message = ("Album artist changed for all linked songs", False)
 
             else:
                 # --- Selecting songs in the list ---
@@ -530,9 +562,8 @@ def start_download(stdscr, album: Album):
     except Exception:
         downloaded_cover = None  # Download the songs without cover art rather than not at all.
 
-    album_artist = get_album_artist(album)
     jobs = [
-        (song.title, partial(youtube.download_song, song, album.name, album_artist, album.type, downloaded_cover))
+        (song.title, partial(youtube.download_song, song, album.name, get_album_artist(song, album), album.type, downloaded_cover))
         for song in songs
     ]
     run_downloads(stdscr, jobs)

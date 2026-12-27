@@ -80,7 +80,8 @@ The panel on the right shows the highlighted song's cover and details. Press **‚
 
 A single song opens straight in the editor. Press **‚Üê** when you're done, then **Enter** to download.
 
-- **Title, Artist, Album, Album artist, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name and album artist apply to every song.
+- **Title, Artist, Album, Album artist, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name applies to every song.
+- **Album artist** is linked, so changing it changes every song. To give one song its own, press **L** on that field to unlink it, and **L** again to link it back.
 - **Start / End** trim the song, so only that part is downloaded. Type times as `95`, `1:35` or `1:01:30`. Clear End to keep the song until its end.
 
 Songs that can't be downloaded (private, blocked in your country, age-restricted, ...) are grayed out with the reason. While downloading, a progress bar shows how far the current song is (trimmed songs only show a status, not a percentage). If a download fails partway, the others carry on and you get a summary at the end, where **R** retries the failed songs.
