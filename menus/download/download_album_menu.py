@@ -74,14 +74,12 @@ def pre_download_menu(stdscr, url:str):
             album = youtube.get_youtube_playlist(playlist_id, progress=show_progress)
 
             if album.get_songs_count() == 1:
-                # TODO when there is only one song i should show the single song menu
                 song = album.songs[0]
                 if not song.available:
                     helper.render_message(title, [f"'{song.title}' can't be downloaded: {song.unavailable_reason}"])
                     return
-            else:
-                playlist_menu(stdscr, album)
 
+            playlist_menu(stdscr, album)
             start_download(stdscr, album)
 
         elif "youtu" in url:
@@ -97,6 +95,7 @@ def pre_download_menu(stdscr, url:str):
                 return
 
             album = youtube.get_youtube_video(video_id)
+            playlist_menu(stdscr, album)
             start_download(stdscr, album)
 
     except (PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError) as e:
@@ -360,13 +359,15 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     return graphics_rect, field_rows
 
 def playlist_menu(stdscr, album: Album):
+    """Lets the user pick and edit songs. A single song opens straight in the editor."""
     curses.curs_set(0)
     current = 0
     covers = CoverCache()
     renderer = CoverRenderer()
     graphics = GraphicsRenderer()
 
-    edit_field: Optional[int] = None          # Index into EDIT_FIELDS while editing, else None
+    # Index into EDIT_FIELDS while editing, else None
+    edit_field: Optional[int] = 0 if album.get_songs_count() == 1 else None
     message: Optional[tuple[str, bool]] = None  # (text, is_error) shown in the panel
 
     # Poll so a cover that finishes downloading shows up without a key press.
@@ -391,7 +392,8 @@ def playlist_menu(stdscr, album: Album):
                     edit_field = None  # Terminal got too narrow for the panel.
 
                 if edit_field is not None:
-                    header = "Editing song details (↑↓ choose field, ENTER to change, ← back to the list):"
+                    back_hint = "← when done" if album.get_songs_count() == 1 else "← back to the list"
+                    header = f"Editing song details (↑↓ choose field, ENTER to change, {back_hint}):"
                 else:
                     edit_hint = ", → to edit" if show_preview else ""
                     header = f"Select songs to download (SPACE to toggle, A to toggle all{edit_hint}, ENTER to confirm):"

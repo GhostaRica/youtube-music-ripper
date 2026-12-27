@@ -77,6 +77,8 @@ For albums, every song is checked first, and then you choose what to download:
 
 The panel on the right shows the highlighted song's cover and details. Press **→** to edit them: use **↑ ↓** to pick a field, **Enter** to change it, and **←** to go back to the list.
 
+A single song opens straight in the editor. Press **←** when you're done, then **Enter** to download.
+
 - **Title, Artist, Album, Album artist, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name and album artist apply to every song.
 - **Start / End** trim the song, so only that part is downloaded. Type times as `95`, `1:35` or `1:01:30`. Clear End to keep the song until its end.
 
