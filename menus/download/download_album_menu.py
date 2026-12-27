@@ -79,8 +79,8 @@ def pre_download_menu(stdscr, url:str):
                     helper.render_message(title, [f"'{song.title}' can't be downloaded: {song.unavailable_reason}"])
                     return
 
-            playlist_menu(stdscr, album)
-            start_download(stdscr, album)
+            if playlist_menu(stdscr, album):
+                start_download(stdscr, album)
 
         elif "youtu" in url:
             # Case 1: Standard watch URL: https://www.youtube.com/watch?v=VIDEO_ID
@@ -95,8 +95,8 @@ def pre_download_menu(stdscr, url:str):
                 return
 
             album = youtube.get_youtube_video(video_id)
-            playlist_menu(stdscr, album)
-            start_download(stdscr, album)
+            if playlist_menu(stdscr, album):
+                start_download(stdscr, album)
 
     except (PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError) as e:
         helper.render_message(title, [f"Couldn't load playlist: {e}"])
@@ -358,8 +358,11 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
 
     return graphics_rect, field_rows
 
-def playlist_menu(stdscr, album: Album):
-    """Lets the user pick and edit songs. A single song opens straight in the editor."""
+def playlist_menu(stdscr, album: Album) -> bool:
+    """Lets the user pick and edit songs. A single song opens straight in the editor.
+
+    Returns True to start downloading, or False if the user cancelled.
+    """
     curses.curs_set(0)
     current = 0
     covers = CoverCache()
@@ -395,8 +398,8 @@ def playlist_menu(stdscr, album: Album):
                     back_hint = "← when done" if album.get_songs_count() == 1 else "← back to the list"
                     header = f"Editing song details (↑↓ choose field, ENTER to change, {back_hint}):"
                 else:
-                    edit_hint = ", → to edit" if show_preview else ""
-                    header = f"Select songs to download (SPACE to toggle, A to toggle all{edit_hint}, ENTER to confirm):"
+                    edit_hint = ", → edit" if show_preview else ""
+                    header = f"Select songs (SPACE toggle, A toggle all{edit_hint}, ENTER download, ESC cancel):"
                 _put(stdscr, 0, 0, header, curses.A_BOLD)
 
                 unavailable_count = sum(1 for s in album.songs if not s.available)
@@ -496,7 +499,9 @@ def playlist_menu(stdscr, album: Album):
                     else:
                         message = ("This song can't be downloaded, so it can't be edited", True)
                 elif key in (curses.KEY_ENTER, 10, 13):
-                    break
+                    return True
+                elif key == 27:  # ESC
+                    return False
                 elif key == ord(' '):
                     if song.available:
                         song.selected = not song.selected
@@ -511,8 +516,6 @@ def playlist_menu(stdscr, album: Album):
         renderer.restore(stdscr)
         graphics.close()
         covers.close()
-
-    return [song for song in album.songs if song.selected]
 
 def start_download(stdscr, album: Album):
     helper = UiHelper(stdscr)

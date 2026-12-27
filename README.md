@@ -74,6 +74,7 @@ For albums, every song is checked first, and then you choose what to download:
 | A          | Deselect all songs, or select them all again  |
 | →          | Edit the highlighted song                     |
 | Enter      | Start downloading                             |
+| ESC        | Cancel and go back                            |
 
 The panel on the right shows the highlighted song's cover and details. Press **→** to edit them: use **↑ ↓** to pick a field, **Enter** to change it, and **←** to go back to the list.
 
