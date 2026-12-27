@@ -179,12 +179,16 @@ class GraphicsRenderer:
         return self.support.protocol is not None
 
     def show(self, key, img: Image.Image, y: int, x: int, cols: int, rows: int) -> None:
-        """Draws `img` (cached under `key`) in the rectangle, unless it's already there."""
-        placement = (key, y, x, cols, rows)
-        if placement == self._shown:
-            return
+        """
+        Draws `img` (cached under `key`) in the rectangle.
 
-        self.hide()
+        Call this after every screen refresh: text drawn since the last call may
+        have moved or erased the image.
+        """
+        placement = (key, y, x, cols, rows)
+        # An unchanged Sixel is simply drawn over; blanking it first would only flicker.
+        if placement != self._shown or self.support.protocol == KITTY:
+            self.hide()
         if self.support.protocol == KITTY:
             self._show_kitty(key, img, y, x, cols, rows)
         elif self.support.protocol == SIXEL:

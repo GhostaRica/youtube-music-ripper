@@ -470,6 +470,10 @@ def playlist_menu(stdscr, album: Album) -> bool:
 
                 if graphics_rect is None:
                     graphics.hide()  # Before refresh, so curses can draw text where the image was.
+                else:
+                    # Rewrite every line. Otherwise curses may scroll lines that moved, and
+                    # terminals such as Konsole scroll the image along with them.
+                    stdscr.redrawwin()
 
                 stdscr.refresh()
 
