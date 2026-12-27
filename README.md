@@ -83,7 +83,7 @@ A single song opens straight in the editor. Press **←** when you're done, then
 - **Title, Artist, Album, Album artist, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name and album artist apply to every song.
 - **Start / End** trim the song, so only that part is downloaded. Type times as `95`, `1:35` or `1:01:30`. Clear End to keep the song until its end.
 
-Songs that can't be downloaded (private, blocked in your country, age-restricted, ...) are grayed out with the reason. If a download fails partway, the others carry on and you get a summary at the end, where **R** retries the failed songs.
+Songs that can't be downloaded (private, blocked in your country, age-restricted, ...) are grayed out with the reason. While downloading, a progress bar shows how far the current song is (trimmed songs only show a status, not a percentage). If a download fails partway, the others carry on and you get a summary at the end, where **R** retries the failed songs.
 
 > [!TIP]
 > The cover preview needs a terminal at least 84 columns wide. Terminals that support the **Kitty graphics protocol** or **Sixel** (kitty, Ghostty, WezTerm, Konsole, foot, iTerm2, ...) show the actual image; other terminals show a coloured block version.

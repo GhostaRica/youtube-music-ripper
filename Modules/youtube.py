@@ -40,6 +40,9 @@ os.environ["PATH"] = str(ffmpeg_folder) + os.pathsep + os.environ.get("PATH", ""
 
 AUDIO_FORMAT = "bestaudio/best"
 
+# Called with (status text, fraction from 0 to 1, or None when that's unknown).
+DownloadProgress = Callable[[str, Optional[float]], None]
+
 
 class _SilentLogger:
     """Swallows yt-dlp output so it doesn't draw over the curses UI. Errors are raised instead."""
@@ -277,12 +280,35 @@ def get_youtube_playlist_entries(playlist_id) -> list[tuple[str, str]]:
     return [(entry.get("id"), entry.get("title") or entry.get("id")) for entry in info["entries"]]
 
 
+def _report_progress_to(progress: DownloadProgress, is_trimmed: bool) -> dict:
+    """yt-dlp options that pass download and conversion progress on to `progress`."""
+    def on_download(status: dict) -> None:
+        if status.get("status") != "downloading":
+            return
+        done = status.get("downloaded_bytes") or 0
+        total = status.get("total_bytes") or status.get("total_bytes_estimate")
+        if total:
+            text = f"Downloading... {done / 1_000_000:.1f} / {total / 1_000_000:.1f} MB"
+            progress(text, min(1.0, done / total))
+        else:
+            progress(f"Downloading... {done / 1_000_000:.1f} MB", None)
+
+    def on_postprocess(status: dict) -> None:
+        if status.get("status") == "started" and status.get("postprocessor") == "ExtractAudio":
+            progress("Converting to MP3...", 1.0)
+
+    # ffmpeg downloads trimmed songs, and yt-dlp gets no progress from it.
+    progress("Downloading the selected part..." if is_trimmed else "Starting download...", None)
+    return {"progress_hooks": [on_download], "postprocessor_hooks": [on_postprocess]}
+
+
 def download_song(
     song: Song,
     album_name: str,
     album_artist: str,
     album_type: AlbumType,
     album_cover_path: Optional[str],
+    progress: Optional[DownloadProgress] = None,
 ) -> str:
     """
     Downloads, tags and moves a song into the download dir.
@@ -314,6 +340,9 @@ def download_song(
             # Only download the chosen part. None as the end means "until the end".
             end = song.end_time if song.end_time is not None else float("inf")
             opts["download_ranges"] = download_range_func(None, [(song.start_time or 0, end)])
+
+        if progress:
+            opts |= _report_progress_to(progress, song.is_trimmed)
 
         with YoutubeDL(opts) as ydl:
             try:
