@@ -1,5 +1,4 @@
 import curses
-import textwrap
 from functools import partial
 from typing import Optional
 from urllib.parse import urlparse, parse_qs
@@ -12,6 +11,7 @@ from Modules.terminal_graphics import GraphicsRenderer
 from Modules.config import CONFIG
 from classes.music import AlbumType, Song
 from menus.utils.helper import UiHelper
+from menus.utils.text import char_width, clip_text, text_width, wrap_text
 from classes.music.album import Album
 from classes.exceptions import (
     PlaylistNotFoundError,
@@ -53,7 +53,7 @@ def pre_download_menu(stdscr, url:str):
         width = stdscr.getmaxyx()[1]
         helper.render_title(title)
         stdscr.addstr(2, 0, "Please wait whilst song metadata is being loaded:")
-        stdscr.addstr(3, 0, f"Checking ({index}/{total}): {song_title}"[:width - 1])
+        stdscr.addstr(3, 0, clip_text(f"Checking ({index}/{total}): {song_title}", width - 1))
         stdscr.refresh()
 
     stdscr.clear()
@@ -74,15 +74,13 @@ def pre_download_menu(stdscr, url:str):
             album = youtube.get_youtube_playlist(playlist_id, progress=show_progress)
 
             if album.get_songs_count() == 1:
-                # TODO when there is only one song i should show the single song menu
                 song = album.songs[0]
                 if not song.available:
                     helper.render_message(title, [f"'{song.title}' can't be downloaded: {song.unavailable_reason}"])
                     return
-            else:
-                playlist_menu(stdscr, album)
 
-            start_download(stdscr, album)
+            if playlist_menu(stdscr, album):
+                start_download(stdscr, album)
 
         elif "youtu" in url:
             # Case 1: Standard watch URL: https://www.youtube.com/watch?v=VIDEO_ID
@@ -97,7 +95,8 @@ def pre_download_menu(stdscr, url:str):
                 return
 
             album = youtube.get_youtube_video(video_id)
-            start_download(stdscr, album)
+            if playlist_menu(stdscr, album):
+                start_download(stdscr, album)
 
     except (PlaylistNotFoundError, PrivatePlaylistError, UnknownPlaylistError) as e:
         helper.render_message(title, [f"Couldn't load playlist: {e}"])
@@ -113,7 +112,7 @@ def _put(stdscr, y: int, x: int, text: str, attr: int = 0, max_width: Optional[i
         return
     limit = width - x - 1 if max_width is None else min(max_width, width - x - 1)
     try:
-        stdscr.addstr(y, x, text[:max(0, limit)], attr)
+        stdscr.addstr(y, x, clip_text(text, limit), attr)
     except curses.error:
         pass
 
@@ -127,11 +126,27 @@ EDIT_FIELDS = [
     ("title", "Title"),
     ("artist", "Artist"),
     ("album", "Album"),
+    ("album_artist", "Album artist"),
     ("track", "Track"),
     ("year", "Year"),
     ("start", "Start"),
     ("end", "End"),
 ]
+
+LABEL_WIDTH = 14  # Fits "Album artist: "
+
+def _label(text: str) -> str:
+    return f"{text + ':':<{LABEL_WIDTH}}"
+
+def get_album_artist(song: Song, album: Album) -> str:
+    """The album artist that will be written to the song's tags and used for its folder."""
+    if song.album_artist is not None:
+        return song.album_artist
+    if album.custom_artist:
+        return album.custom_artist
+    if CONFIG.use_various_artists and album.type != AlbumType.SINGLE and album.is_compilation:
+        return "Various Artists"
+    return album.artist
 
 def parse_time(text: str) -> int:
     """'90', '1:30' or '1:01:30' -> seconds."""
@@ -150,6 +165,8 @@ def _field_value(song: Song, album: Album, key: str) -> str:
         return ", ".join(song.artists)
     if key == "album":
         return album.name
+    if key == "album_artist":
+        return get_album_artist(song, album)
     if key == "track":
         return str(song.track_number)
     if key == "year":
@@ -177,6 +194,13 @@ def _apply_field(song: Song, album: Album, key: str, text: str) -> Optional[str]
         if not text:
             return "Album can't be empty"
         album.name = text
+    elif key == "album_artist":
+        if not text:
+            return "Album artist can't be empty"
+        if song.album_artist is not None:
+            song.album_artist = text
+        elif text != get_album_artist(song, album):  # Unchanged: keep choosing it automatically.
+            album.custom_artist = text
     elif key == "track":
         if not text.isdigit() or int(text) < 1:
             return "Track must be a number of 1 or more"
@@ -206,6 +230,22 @@ def _apply_field(song: Song, album: Album, key: str, text: str) -> Optional[str]
 
     return None
 
+def _toggle_album_artist_link(song: Song, album: Album) -> str:
+    """Links or unlinks the song's album artist. Returns a message for the user."""
+    if song.album_artist is None:
+        song.album_artist = get_album_artist(song, album)
+        return "Unlinked: changes only apply to this song"
+    song.album_artist = None
+    return "Linked: uses the same album artist as the other songs"
+
+def _album_artist_text(song: Song, album: Album, width: int) -> str:
+    """The album artist, marked when it's unlinked, clipped to `width` columns."""
+    name = get_album_artist(song, album) or "-"
+    if song.album_artist is None:
+        return clip_text(name, width)
+    marker = " (unlinked)"
+    return clip_text(name, width - len(marker)) + marker
+
 def _edit_inline(stdscr, y: int, x: int, width: int, label: str, value: str) -> Optional[str]:
     """One-line text editor drawn in place. Returns the text, or None on ESC."""
     buffer = list(value)
@@ -217,11 +257,16 @@ def _edit_inline(stdscr, y: int, x: int, width: int, label: str, value: str) -> 
     try:
         while True:
             # Scroll horizontally so the cursor stays visible.
-            offset = max(0, cursor - field_width + 1)
-            visible = "".join(buffer)[offset:offset + field_width]
+            offset = 0
+            cursor_x = text_width("".join(buffer[:cursor]))
+            while cursor_x >= field_width and offset < cursor:
+                cursor_x -= char_width(buffer[offset])
+                offset += 1
+            visible = clip_text("".join(buffer[offset:]), field_width)
+            padding = " " * (field_width - text_width(visible))
             _put(stdscr, y, x, label, curses.A_BOLD)
-            _put(stdscr, y, field_x, visible.ljust(field_width), curses.A_UNDERLINE)
-            stdscr.move(y, field_x + cursor - offset)
+            _put(stdscr, y, field_x, visible + padding, curses.A_UNDERLINE)
+            stdscr.move(y, field_x + cursor_x)
             stdscr.refresh()
 
             key = stdscr.get_wch()
@@ -265,7 +310,7 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     the screen row of each edit field.
     """
     height, _ = stdscr.getmaxyx()
-    art_height = max(4, min(16, height - 15, panel_width // 2))
+    art_height = max(4, min(16, height - 16, panel_width // 2))
     art_width = art_height * 2
     y = 2
     graphics_rect = None
@@ -290,32 +335,42 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     if edit_field is not None:
         for index, (key, label) in enumerate(EDIT_FIELDS):
             attr = curses.A_REVERSE if index == edit_field else 0
-            _put(stdscr, y, x, f"{label + ':':<8}{_field_value(song, album, key)}", attr, panel_width)
+            if key == "album_artist":
+                value = _album_artist_text(song, album, panel_width - LABEL_WIDTH)
+            else:
+                value = _field_value(song, album, key)
+            _put(stdscr, y, x, _label(label) + value, attr, panel_width)
             field_rows[index] = y
             y += 1
-        _put(stdscr, y, x, f"{'Length:':<8}{length}", curses.A_DIM, panel_width)
+        _put(stdscr, y, x, _label("Length") + length, curses.A_DIM, panel_width)
         y += 2
         hint = "ENTER change  ↑↓ field  ← back"
+        if EDIT_FIELDS[edit_field][0] == "album_artist" and album.get_songs_count() > 1:
+            if song.album_artist is None:
+                hint = "ENTER change for all  L unlink  ← back"
+            else:
+                hint = "ENTER change  L link  ← back"
         _put(stdscr, y, x, hint, curses.A_DIM, panel_width)
     else:
-        for line in textwrap.wrap(song.title or "Unknown title", panel_width)[:2]:
+        for line in wrap_text(song.title or "Unknown title", panel_width)[:2]:
             _put(stdscr, y, x, line, curses.A_BOLD, panel_width)
             y += 1
 
         details = [
             ("Artist", ", ".join(song.artists) or (album.artist if song.available else "") or "Unknown"),
             ("Album", album.name or "-"),
+            ("Album artist", _album_artist_text(song, album, panel_width - LABEL_WIDTH)),
             ("Track", f"{song.track_number} of {album.get_songs_count()}"),
             ("Length", length),
             ("Year", str(song.year) if song.year else "-"),
         ]
         for label, value in details:
-            _put(stdscr, y, x, f"{label + ':':<8}{value}", 0, panel_width)
+            _put(stdscr, y, x, _label(label) + value, 0, panel_width)
             y += 1
 
         y += 1
         if not song.available:
-            for line in textwrap.wrap(f"✗ Can't download: {song.unavailable_reason}", panel_width)[:2]:
+            for line in wrap_text(f"✗ Can't download: {song.unavailable_reason}", panel_width)[:2]:
                 _put(stdscr, y, x, line, UiHelper.gray_attr(), panel_width)
                 y += 1
         elif song.selected:
@@ -326,20 +381,25 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     if message:
         text, is_error = message
         y += 1
-        for line in textwrap.wrap(("✗ " if is_error else "✓ ") + text, panel_width)[:2]:
+        for line in wrap_text(("✗ " if is_error else "✓ ") + text, panel_width)[:2]:
             _put(stdscr, y, x, line, UiHelper.gray_attr() if is_error else curses.color_pair(1), panel_width)
             y += 1
 
     return graphics_rect, field_rows
 
-def playlist_menu(stdscr, album: Album):
+def playlist_menu(stdscr, album: Album) -> bool:
+    """Lets the user pick and edit songs. A single song opens straight in the editor.
+
+    Returns True to start downloading, or False if the user cancelled.
+    """
     curses.curs_set(0)
     current = 0
     covers = CoverCache()
     renderer = CoverRenderer()
     graphics = GraphicsRenderer()
 
-    edit_field: Optional[int] = None          # Index into EDIT_FIELDS while editing, else None
+    # Index into EDIT_FIELDS while editing, else None
+    edit_field: Optional[int] = 0 if album.get_songs_count() == 1 else None
     message: Optional[tuple[str, bool]] = None  # (text, is_error) shown in the panel
 
     # Poll so a cover that finishes downloading shows up without a key press.
@@ -364,10 +424,11 @@ def playlist_menu(stdscr, album: Album):
                     edit_field = None  # Terminal got too narrow for the panel.
 
                 if edit_field is not None:
-                    header = "Editing song details (↑↓ choose field, ENTER to change, ← back to the list):"
+                    back_hint = "← when done" if album.get_songs_count() == 1 else "← back to the list"
+                    header = f"Editing song details (↑↓ choose field, ENTER to change, {back_hint}):"
                 else:
-                    edit_hint = ", → to edit" if show_preview else ""
-                    header = f"Select songs to download (SPACE to toggle, A to toggle all{edit_hint}, ENTER to confirm):"
+                    edit_hint = ", → edit" if show_preview else ""
+                    header = f"Select songs (SPACE toggle, A toggle all{edit_hint}, ENTER download, ESC cancel):"
                 _put(stdscr, 0, 0, header, curses.A_BOLD)
 
                 unavailable_count = sum(1 for s in album.songs if not s.available)
@@ -409,6 +470,10 @@ def playlist_menu(stdscr, album: Album):
 
                 if graphics_rect is None:
                     graphics.hide()  # Before refresh, so curses can draw text where the image was.
+                else:
+                    # Rewrite every line. Otherwise curses may scroll lines that moved, and
+                    # terminals such as Konsole scroll the image along with them.
+                    stdscr.redrawwin()
 
                 stdscr.refresh()
 
@@ -439,11 +504,14 @@ def playlist_menu(stdscr, album: Album):
                     edit_field = max(0, edit_field - 1)
                 elif key == curses.KEY_DOWN:
                     edit_field = min(len(EDIT_FIELDS) - 1, edit_field + 1)
+                elif (key in (ord('l'), ord('L')) and album.get_songs_count() > 1
+                      and EDIT_FIELDS[edit_field][0] == "album_artist"):
+                    message = (_toggle_album_artist_link(song, album), False)
                 elif key in (curses.KEY_ENTER, 10, 13) and edit_field in field_rows:
                     field_key, label = EDIT_FIELDS[edit_field]
                     stdscr.timeout(-1)
                     text = _edit_inline(stdscr, field_rows[edit_field], separator_x + 2, panel_width,
-                                        f"{label + ':':<8}", _field_value(song, album, field_key))
+                                        _label(label), _field_value(song, album, field_key))
                     stdscr.timeout(150)
 
                     if text is not None:
@@ -452,6 +520,8 @@ def playlist_menu(stdscr, album: Album):
                             message = (error, True)
                         elif field_key == "album":
                             message = ("Album name changed for all songs", False)
+                        elif field_key == "album_artist" and song.album_artist is None:
+                            message = ("Album artist changed for all linked songs", False)
 
             else:
                 # --- Selecting songs in the list ---
@@ -465,7 +535,9 @@ def playlist_menu(stdscr, album: Album):
                     else:
                         message = ("This song can't be downloaded, so it can't be edited", True)
                 elif key in (curses.KEY_ENTER, 10, 13):
-                    break
+                    return True
+                elif key == 27:  # ESC
+                    return False
                 elif key == ord(' '):
                     if song.available:
                         song.selected = not song.selected
@@ -481,8 +553,6 @@ def playlist_menu(stdscr, album: Album):
         graphics.close()
         covers.close()
 
-    return [song for song in album.songs if song.selected]
-
 def start_download(stdscr, album: Album):
     helper = UiHelper(stdscr)
     songs = album.get_selected_songs()
@@ -496,12 +566,8 @@ def start_download(stdscr, album: Album):
     except Exception:
         downloaded_cover = None  # Download the songs without cover art rather than not at all.
 
-    album_artist = album.artist
-    if CONFIG.use_various_artists and album.type != AlbumType.SINGLE and album.is_compilation:
-        album_artist = "Various Artists"
-
     jobs = [
-        (song.title, partial(youtube.download_song, song, album.name, album_artist, album.type, downloaded_cover))
+        (song.title, partial(youtube.download_song, song, album.name, get_album_artist(song, album), album.type, downloaded_cover))
         for song in songs
     ]
     run_downloads(stdscr, jobs)

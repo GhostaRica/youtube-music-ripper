@@ -8,7 +8,7 @@ Built on [`yt-dlp`](https://github.com/yt-dlp/yt-dlp).
 
 - **Download whole albums or single songs** from YouTube or YouTube Music links
 - **Pick what to download**: choose songs from an album with a live preview of each song's cover and details
-- **Edit before downloading**: fix the title, artist, album, track number or year, or **trim** a song to only download part of it
+- **Edit before downloading**: fix the title, artist, album, album artist, track number or year, or **trim** a song to only download part of it
 - **Fully tagged MP3s**: title, artist, album, album artist, track number, year and embedded cover art
 - **Tidy library**: optional `Artist/Album/` folders, track numbers in filenames, `cover.jpg` for media servers, and "Various Artists" for compilations
 - **Handles problem songs**: blocked, private or age-restricted songs are grayed out with the reason instead of crashing, and failed downloads can be retried
@@ -74,13 +74,17 @@ For albums, every song is checked first, and then you choose what to download:
 | A          | Deselect all songs, or select them all again  |
 | →          | Edit the highlighted song                     |
 | Enter      | Start downloading                             |
+| ESC        | Cancel and go back                            |
 
 The panel on the right shows the highlighted song's cover and details. Press **→** to edit them: use **↑ ↓** to pick a field, **Enter** to change it, and **←** to go back to the list.
 
-- **Title, Artist, Album, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name applies to every song.
+A single song opens straight in the editor. Press **←** when you're done, then **Enter** to download.
+
+- **Title, Artist, Album, Album artist, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name applies to every song.
+- **Album artist** is linked, so changing it changes every song. To give one song its own, press **L** on that field to unlink it, and **L** again to link it back.
 - **Start / End** trim the song, so only that part is downloaded. Type times as `95`, `1:35` or `1:01:30`. Clear End to keep the song until its end.
 
-Songs that can't be downloaded (private, blocked in your country, age-restricted, ...) are grayed out with the reason. If a download fails partway, the others carry on and you get a summary at the end, where **R** retries the failed songs.
+Songs that can't be downloaded (private, blocked in your country, age-restricted, ...) are grayed out with the reason. While downloading, a progress bar shows how far the current song is (trimmed songs only show a status, not a percentage). If a download fails partway, the others carry on and you get a summary at the end, where **R** retries the failed songs.
 
 > [!TIP]
 > The cover preview needs a terminal at least 84 columns wide. Terminals that support the **Kitty graphics protocol** or **Sixel** (kitty, Ghostty, WezTerm, Konsole, foot, iTerm2, ...) show the actual image; other terminals show a coloured block version.

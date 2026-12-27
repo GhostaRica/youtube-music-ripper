@@ -1,6 +1,7 @@
 import curses
 
 from menus.menu_item import MenuItem
+from menus.utils.text import clip_text
 
 class UiHelper:
     def __init__(self, stdscr) -> None:
@@ -32,7 +33,7 @@ class UiHelper:
             body = body[:max_lines - 1] + [f"... and {hidden} more"]
 
         for y, line in enumerate(body, start=2):
-            self.stdscr.addstr(y, 0, line[:width - 1])
+            self.stdscr.addstr(y, 0, clip_text(line, width - 1))
 
         if footer:
             self.stdscr.addstr(min(len(body) + 3, height - 1), 0, footer[:width - 1], curses.A_BOLD)
@@ -51,7 +52,7 @@ class UiHelper:
         if y >= height - 1:
             return
         lines = text.split("\n")
-        clipped = "\n".join(line[:width - 1] for line in lines)
+        clipped = "\n".join(clip_text(line, width - 1) for line in lines)
         try:
             self.stdscr.addstr(clipped, attr)
         except curses.error:
