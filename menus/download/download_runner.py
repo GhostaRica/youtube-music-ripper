@@ -2,6 +2,7 @@ import curses
 from typing import Callable
 
 from menus.utils.helper import UiHelper
+from menus.utils.text import clip_text
 
 # (label shown to the user, function that downloads one song)
 DownloadJob = tuple[str, Callable[[], None]]
@@ -31,7 +32,7 @@ def run_downloads(stdscr, jobs: list[DownloadJob]) -> None:
             stdscr.clear()
             width = stdscr.getmaxyx()[1]
             helper.render_title("📥 Downloading songs...")
-            stdscr.addstr(2, 0, f"Currently downloading ({index}/{len(pending)}): {label}"[:width - 1])
+            stdscr.addstr(2, 0, clip_text(f"Currently downloading ({index}/{len(pending)}): {label}", width - 1))
             if failed:
                 stdscr.addstr(3, 0, f"{len(failed)} failed so far"[:width - 1], curses.A_DIM)
             stdscr.refresh()

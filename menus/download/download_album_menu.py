@@ -1,5 +1,4 @@
 import curses
-import textwrap
 from functools import partial
 from typing import Optional
 from urllib.parse import urlparse, parse_qs
@@ -12,6 +11,7 @@ from Modules.terminal_graphics import GraphicsRenderer
 from Modules.config import CONFIG
 from classes.music import AlbumType, Song
 from menus.utils.helper import UiHelper
+from menus.utils.text import char_width, clip_text, text_width, wrap_text
 from classes.music.album import Album
 from classes.exceptions import (
     PlaylistNotFoundError,
@@ -53,7 +53,7 @@ def pre_download_menu(stdscr, url:str):
         width = stdscr.getmaxyx()[1]
         helper.render_title(title)
         stdscr.addstr(2, 0, "Please wait whilst song metadata is being loaded:")
-        stdscr.addstr(3, 0, f"Checking ({index}/{total}): {song_title}"[:width - 1])
+        stdscr.addstr(3, 0, clip_text(f"Checking ({index}/{total}): {song_title}", width - 1))
         stdscr.refresh()
 
     stdscr.clear()
@@ -113,7 +113,7 @@ def _put(stdscr, y: int, x: int, text: str, attr: int = 0, max_width: Optional[i
         return
     limit = width - x - 1 if max_width is None else min(max_width, width - x - 1)
     try:
-        stdscr.addstr(y, x, text[:max(0, limit)], attr)
+        stdscr.addstr(y, x, clip_text(text, limit), attr)
     except curses.error:
         pass
 
@@ -217,11 +217,16 @@ def _edit_inline(stdscr, y: int, x: int, width: int, label: str, value: str) -> 
     try:
         while True:
             # Scroll horizontally so the cursor stays visible.
-            offset = max(0, cursor - field_width + 1)
-            visible = "".join(buffer)[offset:offset + field_width]
+            offset = 0
+            cursor_x = text_width("".join(buffer[:cursor]))
+            while cursor_x >= field_width and offset < cursor:
+                cursor_x -= char_width(buffer[offset])
+                offset += 1
+            visible = clip_text("".join(buffer[offset:]), field_width)
+            padding = " " * (field_width - text_width(visible))
             _put(stdscr, y, x, label, curses.A_BOLD)
-            _put(stdscr, y, field_x, visible.ljust(field_width), curses.A_UNDERLINE)
-            stdscr.move(y, field_x + cursor - offset)
+            _put(stdscr, y, field_x, visible + padding, curses.A_UNDERLINE)
+            stdscr.move(y, field_x + cursor_x)
             stdscr.refresh()
 
             key = stdscr.get_wch()
@@ -298,7 +303,7 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
         hint = "ENTER change  ↑↓ field  ← back"
         _put(stdscr, y, x, hint, curses.A_DIM, panel_width)
     else:
-        for line in textwrap.wrap(song.title or "Unknown title", panel_width)[:2]:
+        for line in wrap_text(song.title or "Unknown title", panel_width)[:2]:
             _put(stdscr, y, x, line, curses.A_BOLD, panel_width)
             y += 1
 
@@ -315,7 +320,7 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
 
         y += 1
         if not song.available:
-            for line in textwrap.wrap(f"✗ Can't download: {song.unavailable_reason}", panel_width)[:2]:
+            for line in wrap_text(f"✗ Can't download: {song.unavailable_reason}", panel_width)[:2]:
                 _put(stdscr, y, x, line, UiHelper.gray_attr(), panel_width)
                 y += 1
         elif song.selected:
@@ -326,7 +331,7 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     if message:
         text, is_error = message
         y += 1
-        for line in textwrap.wrap(("✗ " if is_error else "✓ ") + text, panel_width)[:2]:
+        for line in wrap_text(("✗ " if is_error else "✓ ") + text, panel_width)[:2]:
             _put(stdscr, y, x, line, UiHelper.gray_attr() if is_error else curses.color_pair(1), panel_width)
             y += 1
 
