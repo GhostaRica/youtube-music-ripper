@@ -12,6 +12,8 @@ class AlbumType(str, Enum):
 class Album:
     name: str = ""
     artist: str = ""
+    # Album artist typed in by the user; replaces `artist` and "Various Artists".
+    custom_artist: Optional[str] = None
     cover_url: Optional[str] = None
     _type: AlbumType = AlbumType.ALBUM
     songs: List[Song] = field(default_factory=list)

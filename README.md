@@ -8,7 +8,7 @@ Built on [`yt-dlp`](https://github.com/yt-dlp/yt-dlp).
 
 - **Download whole albums or single songs** from YouTube or YouTube Music links
 - **Pick what to download**: choose songs from an album with a live preview of each song's cover and details
-- **Edit before downloading**: fix the title, artist, album, track number or year, or **trim** a song to only download part of it
+- **Edit before downloading**: fix the title, artist, album, album artist, track number or year, or **trim** a song to only download part of it
 - **Fully tagged MP3s**: title, artist, album, album artist, track number, year and embedded cover art
 - **Tidy library**: optional `Artist/Album/` folders, track numbers in filenames, `cover.jpg` for media servers, and "Various Artists" for compilations
 - **Handles problem songs**: blocked, private or age-restricted songs are grayed out with the reason instead of crashing, and failed downloads can be retried
@@ -77,7 +77,7 @@ For albums, every song is checked first, and then you choose what to download:
 
 The panel on the right shows the highlighted song's cover and details. Press **→** to edit them: use **↑ ↓** to pick a field, **Enter** to change it, and **←** to go back to the list.
 
-- **Title, Artist, Album, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name applies to every song.
+- **Title, Artist, Album, Album artist, Track, Year** are written to the MP3's tags. Separate multiple artists with commas. The album name and album artist apply to every song.
 - **Start / End** trim the song, so only that part is downloaded. Type times as `95`, `1:35` or `1:01:30`. Clear End to keep the song until its end.
 
 Songs that can't be downloaded (private, blocked in your country, age-restricted, ...) are grayed out with the reason. If a download fails partway, the others carry on and you get a summary at the end, where **R** retries the failed songs.

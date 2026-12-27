@@ -127,11 +127,25 @@ EDIT_FIELDS = [
     ("title", "Title"),
     ("artist", "Artist"),
     ("album", "Album"),
+    ("album_artist", "Album artist"),
     ("track", "Track"),
     ("year", "Year"),
     ("start", "Start"),
     ("end", "End"),
 ]
+
+LABEL_WIDTH = 14  # Fits "Album artist: "
+
+def _label(text: str) -> str:
+    return f"{text + ':':<{LABEL_WIDTH}}"
+
+def get_album_artist(album: Album) -> str:
+    """The album artist that will be written to the tags and used for the folder."""
+    if album.custom_artist:
+        return album.custom_artist
+    if CONFIG.use_various_artists and album.type != AlbumType.SINGLE and album.is_compilation:
+        return "Various Artists"
+    return album.artist
 
 def parse_time(text: str) -> int:
     """'90', '1:30' or '1:01:30' -> seconds."""
@@ -150,6 +164,8 @@ def _field_value(song: Song, album: Album, key: str) -> str:
         return ", ".join(song.artists)
     if key == "album":
         return album.name
+    if key == "album_artist":
+        return get_album_artist(album)
     if key == "track":
         return str(song.track_number)
     if key == "year":
@@ -177,6 +193,11 @@ def _apply_field(song: Song, album: Album, key: str, text: str) -> Optional[str]
         if not text:
             return "Album can't be empty"
         album.name = text
+    elif key == "album_artist":
+        if not text:
+            return "Album artist can't be empty"
+        if text != get_album_artist(album):  # Unchanged: keep choosing it automatically.
+            album.custom_artist = text
     elif key == "track":
         if not text.isdigit() or int(text) < 1:
             return "Track must be a number of 1 or more"
@@ -270,7 +291,7 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     the screen row of each edit field.
     """
     height, _ = stdscr.getmaxyx()
-    art_height = max(4, min(16, height - 15, panel_width // 2))
+    art_height = max(4, min(16, height - 16, panel_width // 2))
     art_width = art_height * 2
     y = 2
     graphics_rect = None
@@ -295,10 +316,10 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
     if edit_field is not None:
         for index, (key, label) in enumerate(EDIT_FIELDS):
             attr = curses.A_REVERSE if index == edit_field else 0
-            _put(stdscr, y, x, f"{label + ':':<8}{_field_value(song, album, key)}", attr, panel_width)
+            _put(stdscr, y, x, _label(label) + _field_value(song, album, key), attr, panel_width)
             field_rows[index] = y
             y += 1
-        _put(stdscr, y, x, f"{'Length:':<8}{length}", curses.A_DIM, panel_width)
+        _put(stdscr, y, x, _label("Length") + length, curses.A_DIM, panel_width)
         y += 2
         hint = "ENTER change  ↑↓ field  ← back"
         _put(stdscr, y, x, hint, curses.A_DIM, panel_width)
@@ -310,12 +331,13 @@ def _draw_preview(stdscr, x: int, panel_width: int, song: Song, album: Album, co
         details = [
             ("Artist", ", ".join(song.artists) or (album.artist if song.available else "") or "Unknown"),
             ("Album", album.name or "-"),
+            ("Album artist", get_album_artist(album) or "-"),
             ("Track", f"{song.track_number} of {album.get_songs_count()}"),
             ("Length", length),
             ("Year", str(song.year) if song.year else "-"),
         ]
         for label, value in details:
-            _put(stdscr, y, x, f"{label + ':':<8}{value}", 0, panel_width)
+            _put(stdscr, y, x, _label(label) + value, 0, panel_width)
             y += 1
 
         y += 1
@@ -448,7 +470,7 @@ def playlist_menu(stdscr, album: Album):
                     field_key, label = EDIT_FIELDS[edit_field]
                     stdscr.timeout(-1)
                     text = _edit_inline(stdscr, field_rows[edit_field], separator_x + 2, panel_width,
-                                        f"{label + ':':<8}", _field_value(song, album, field_key))
+                                        _label(label), _field_value(song, album, field_key))
                     stdscr.timeout(150)
 
                     if text is not None:
@@ -457,6 +479,8 @@ def playlist_menu(stdscr, album: Album):
                             message = (error, True)
                         elif field_key == "album":
                             message = ("Album name changed for all songs", False)
+                        elif field_key == "album_artist":
+                            message = ("Album artist changed for all songs", False)
 
             else:
                 # --- Selecting songs in the list ---
@@ -501,10 +525,7 @@ def start_download(stdscr, album: Album):
     except Exception:
         downloaded_cover = None  # Download the songs without cover art rather than not at all.
 
-    album_artist = album.artist
-    if CONFIG.use_various_artists and album.type != AlbumType.SINGLE and album.is_compilation:
-        album_artist = "Various Artists"
-
+    album_artist = get_album_artist(album)
     jobs = [
         (song.title, partial(youtube.download_song, song, album.name, album_artist, album.type, downloaded_cover))
         for song in songs
